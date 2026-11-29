@@ -531,7 +531,7 @@ function StatusLine({
   const tagName = tagRole === "outside" ? outsideName : tagRole === "team" ? teamName : "";
   // "Sent …" only for a step that went out this round (not under "the email didn't go out").
   const sent =
-    about?.sentAt && step.tone !== "red" && (about.state === "current" || about.state === "changes" || about.state === "rejected") ? about.sentAt : null;
+    about?.sentAt && about.status !== "The email didn’t go out" && (about.state === "current" || about.state === "changes" || about.state === "rejected") ? about.sentAt : null;
   const due = about?.dueOn && (about.state === "current" || about.state === "locked") ? about.dueOn : null;
   const ActionIcon = step.action?.kind === "review" || step.action?.label === "Decide" ? Check : step.action?.label.startsWith("Upload") ? Upload : Send;
   const amber = step.role === "outside";

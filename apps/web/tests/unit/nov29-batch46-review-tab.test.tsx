@@ -275,3 +275,21 @@ test("the approver's own review sits under the feedback, above the comment box",
   // Its own file navigation is the per-file review's; the header switcher stands down.
   assert.doesNotMatch(html, /data-review-file-switch=""/);
 });
+
+test("a rejected team round keeps its Sent date; a failed outside email drops it", () => {
+  const rejected = round({
+    status: "rejected",
+    decidedAt: "2026-12-10T10:00:00Z",
+    requests: [{ ...round({}).requests[0], status: "rejected", decidedAt: "2026-12-10T10:00:00Z" }],
+  });
+  const html = render(
+    <TaskReviewTab task={task({ approval: { ...approval([rejected]), status: "rejected", paused: false } })} profiles={people} memberId="cg" />,
+  );
+  assert.match(html, /data-review-status-tone="red"/);
+  assert.match(html, /data-review-status-detail="">Sent <time/);
+  const failed = screenshotTask();
+  failed.externalReview!.latest = { ...failed.externalReview!.latest!, status: "pending", decidedAt: null, emailStatus: "failed" };
+  const html2 = render(<TaskReviewTab task={failed} profiles={people} memberId="avi" initialOutsideRounds={[{ ...outsideRound, status: "pending", decidedAt: null, pins: [] }]} />);
+  assert.match(html2, /data-review-next="">The email to Tester didn’t go out\./);
+  assert.doesNotMatch(html2, /data-review-status-detail="">Sent/);
+});
