@@ -362,8 +362,6 @@ export function feedbackFirst<T extends Pick<FileComment, "role" | "round">>(com
 export type NextStepAction =
   // The viewer decides now: their per-file review is right below.
   | { kind: "review"; label: string }
-  // The viewer decides a round without files: in the Team approver block (its decision buttons).
-  | { kind: "team_decide"; label: string }
   // The outside review goes out from here (the Send review check screen, which also uploads files).
   | { kind: "send_outside"; label: string }
   // The team round goes out (again) from the Team approver block on the Task tab (Ready for approval,
@@ -371,7 +369,8 @@ export type NextStepAction =
   | { kind: "team_send"; label: string }
   // The approval setup (choose the approvers), from the Team approver block.
   | { kind: "team_setup"; label: string }
-  // Something only a block on the Task tab does (mark the feedback read, retry the outside reviewer's email).
+  // Something only a block on the Task tab does (mark the feedback read, retry the outside reviewer's email,
+  // decide a round without files with its Approve / Request changes / Reject).
   | { kind: "open_block"; role: "team" | "outside"; label: string };
 
 export type NextStep = {
@@ -481,14 +480,21 @@ export function reviewNextStep(
   if (facts.myDecision) {
     return facts.fileCount > 0
       ? { role: "team", tone: "blue", text: `Your turn: review ${filesWord(facts.fileCount)} and approve or ask for changes.`, action: { kind: "review", label: "Review the files" } }
-      : { role: "team", tone: "blue", text: "Your turn: approve or ask for changes.", action: { kind: "team_decide", label: "Decide" } };
+      : { role: "team", tone: "blue", text: "Your turn: approve or ask for changes.", action: { kind: "open_block", role: "team", label: "Decide" } };
   }
 
   // Ready to send to the outside reviewer: after the team (sequential), or skipped when the team round went
-  // out (parallel; it can still go while the round is open).
-  const outsideSendable = outside?.state === "current" && !outside.sentAt;
+  // out, or withdrawn while it's open (parallel; it can still go while the round is open).
+  const outsideWithdrawnInRound = track.order === "parallel" && team?.state === "current" && outside?.state === "waiting";
+  const outsideSendable = (outside?.state === "current" && !outside.sentAt) || outsideWithdrawnInRound;
   if (outsideSendable && facts.canSendOutside) {
-    const lead = team?.state === "done" ? "The team approved. " : team?.state === "current" ? `${outsideFirst} hasn’t been sent this round yet. ` : "";
+    const lead = team?.state === "done"
+      ? "The team approved. "
+      : outsideWithdrawnInRound
+        ? `${outside?.status ?? "Withdrawn"}. `
+        : team?.state === "current"
+          ? `${outsideFirst} hasn’t been sent this round yet. `
+          : "";
     return { role: "outside", tone: "amber", text: `${lead}Send it to ${outsideFirst} to review.`, action: { kind: "send_outside", label: `Send to ${outsideFirst}` } };
   }
 
@@ -511,7 +517,7 @@ export function reviewNextStep(
     return {
       role: "outside",
       tone: "grey",
-      text: `${outside.status}.`,
+      text: facts.canSendOutside ? `${outside.status}.` : `${outside.status}. It goes to ${outsideFirst} again once it’s re-sent.`,
       action: facts.canSendOutside ? { kind: "send_outside", label: track.kind === "outside" ? `Send round ${nextRound}` : `Send to ${outsideFirst}` } : null,
     };
   }
