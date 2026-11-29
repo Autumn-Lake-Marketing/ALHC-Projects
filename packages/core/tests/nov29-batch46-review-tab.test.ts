@@ -25,6 +25,7 @@ const facts = (over: Partial<NextStepFacts> = {}): NextStepFacts => ({
   myDecision: false,
   canSendOutside: false,
   canActOnApproval: false,
+  canChangeApprovers: false,
   paused: false,
   teamDeciders: [],
   assigneeName: "Avi",
@@ -125,6 +126,7 @@ test("outside: waiting on the reviewer, a failed email, approved", () => {
   const done = reviewNextStep(trackOf(outsideTask(check({ status: "approved", decidedAt: "2026-11-25T10:00:00Z" }))), facts());
   assert.equal(done.role, "done");
   assert.equal(done.tone, "green");
+  assert.equal(done.text, "Approved. Nothing left to review.", "one reviewer, not \"everyone\"");
   assert.equal(done.action, null);
 });
 
@@ -133,6 +135,10 @@ test("team: the approver's turn, someone else waits, changes go back with the ne
   const mine = reviewNextStep(pending, facts({ myDecision: true, fileCount: 2 }));
   assert.equal(mine.text, "Your turn: review 2 files and approve or ask for changes.");
   assert.equal(mine.action?.kind, "review");
+  // A round with only text: decide in the Team approver block, never "review the files".
+  const textOnly = reviewNextStep(pending, facts({ myDecision: true, fileCount: 0 }));
+  assert.equal(textOnly.text, "Your turn: approve or ask for changes.");
+  assert.deepEqual(textOnly.action, { kind: "team_decide", label: "Decide" });
   assert.equal(reviewNextStep(pending, facts()).text, "Waiting on Dana to approve.");
 
   const changes = trackOf(approvalTask([teamRound({ status: "changes_requested", requests: [request({ status: "changes_requested" })] })]));
@@ -163,6 +169,34 @@ test("team then outside (sequential) and both at once (parallel)", () => {
   );
   assert.equal(reviewNextStep(both, facts()).text, "Waiting on Dana and Tester to review.");
 
+  // Parallel, the outside review skipped when the round went out: whoever may send it gets Send.
+  const skipped = trackOf(approvalTask([teamRound({})], { externalReview: { reviewer, saved: reviewer, plan: { order: "parallel", dueOn: null }, latest: null } }));
+  const send = reviewNextStep(skipped, facts({ canSendOutside: true }));
+  assert.deepEqual(send.action, { kind: "send_outside", label: "Send to Tester" });
+  assert.equal(send.role, "outside");
+  assert.equal(reviewNextStep(skipped, facts()).text, "Waiting on Dana to approve.");
+  // Parallel, the outside email failed while the team reviews: the failure shows (to the approver too).
+  const failed = trackOf(
+    approvalTask([teamRound({})], {
+      externalReview: { reviewer, saved: reviewer, plan: { order: "parallel", dueOn: null }, latest: check({ createdAt: "2026-11-20T10:05:00Z", emailStatus: "failed" }) },
+    }),
+  );
+  assert.deepEqual(reviewNextStep(failed, facts({ canSendOutside: true })).action, { kind: "open_block", role: "outside", label: "Retry email" });
+  assert.equal(reviewNextStep(failed, facts({ myDecision: true, fileCount: 1 })).tone, "red");
+
+  // Team approved, then the outside round was withdrawn: send it again, not "nothing to review".
+  const withdrawnOutside = trackOf(
+    approvalTask([approved], {
+      externalReview: {
+        reviewer,
+        saved: reviewer,
+        plan: { order: "sequential", dueOn: null },
+        latest: check({ status: "cancelled", createdAt: "2026-11-21T11:00:00Z" }),
+      },
+    }),
+  );
+  assert.deepEqual(reviewNextStep(withdrawnOutside, facts({ canSendOutside: true })).action, { kind: "send_outside", label: "Send to Tester" });
+
   // Outside changes on an approval task: the next round goes out from the Team approver block.
   const outsideChanges = trackOf(
     approvalTask([teamRound({ status: "withdrawn", closedReason: "outside_changes", requests: [request({ status: "cancelled" })] })], {
@@ -177,10 +211,19 @@ test("team then outside (sequential) and both at once (parallel)", () => {
   assert.deepEqual(reviewNextStep(outsideChanges, facts({ canActOnApproval: true })).action, { kind: "team_send", label: "Upload new version" });
 });
 
-test("not sent yet, and the setup isn't finished", () => {
+test("not sent yet, withdrawn, and the setup isn't finished", () => {
   assert.deepEqual(reviewNextStep(trackOf(approvalTask([])), facts({ canActOnApproval: true })).action, { kind: "team_send", label: "Send for approval" });
+  // A withdrawn round doesn't read "not sent yet".
+  const withdrawn = trackOf(approvalTask([teamRound({ status: "withdrawn", withdrawnAt: "2026-11-21T10:00:00Z", requests: [request({ status: "cancelled" })] })]));
+  const again = reviewNextStep(withdrawn, facts({ canActOnApproval: true }));
+  assert.equal(again.text, "Round 1 was withdrawn. Send it again when it’s ready.");
+  assert.deepEqual(again.action, { kind: "team_send", label: "Send round 2" });
+  // Only someone who may choose the approvers gets Finish setup (an assignee who is a Commenter doesn't).
   const noApprovers = trackOf({ ...approvalTask([]), approval: { approverIds: [], mode: "any", dueOn: null, status: "not_sent", paused: false, waitingOnMe: false, rounds: [] } });
-  assert.deepEqual(reviewNextStep(noApprovers, facts({ canActOnApproval: true })).action, { kind: "open_block", role: "team", label: "Finish setup" });
+  assert.deepEqual(reviewNextStep(noApprovers, facts({ canActOnApproval: true, canChangeApprovers: true })).action, { kind: "team_setup", label: "Finish setup" });
+  const commenter = reviewNextStep(noApprovers, facts({ canActOnApproval: true }));
+  assert.equal(commenter.action, null);
+  assert.equal(commenter.text, "Nobody approves this yet. Ask an Editor to choose the approvers.");
 });
 
 test("the real file name, never the storage hash", () => {
@@ -197,6 +240,9 @@ test("the real file name, never the storage hash", () => {
   assert.equal(reviewFileLabel("cafe.jpg", 0).label, "cafe.jpg");
   assert.equal(reviewFileLabel("deadbeef.mov", 2).label, "deadbeef.mov");
   assert.equal(reviewFileLabel("0123456789abcdef", 0).label, "File 1");
+  // Digits-only names (phone timestamps, invoice numbers) are real names.
+  assert.deepEqual(reviewFileLabel("20261129143012.jpg", 0), { label: "20261129143012.jpg", stored: null });
+  assert.equal(reviewFileLabel("123456789012.pdf", 0).label, "123456789012.pdf");
 });
 
 test("reviewer feedback first, newest round on top; teammates' comments after; numbers kept", () => {

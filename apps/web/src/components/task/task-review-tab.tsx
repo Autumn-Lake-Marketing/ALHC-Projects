@@ -180,15 +180,23 @@ export function TaskReviewTab({
       ? firstName(task.externalReview.latest.recipientName ?? task.externalReview.latest.recipientEmail.split("@")[0])
       : "";
 
+  // The first Esc lets go of a highlighted pin (wherever the focus is), the next one is the pane's: this
+  // listener on the document runs before the pane's on the window, which skips a handled Escape.
+  const hasHighlight = highlight !== null;
+  useEffect(() => {
+    if (!hasHighlight) return;
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented || isTypingTarget(e.target)) return;
+      // A dialog over the card (not the full-screen pane itself) handles its own Escape.
+      if (document.querySelector('[role="dialog"]:not([data-task-pane]), [role="alertdialog"]')) return;
+      e.preventDefault();
+      setHighlight(null);
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [hasHighlight]);
+
   function onKeyDown(e: KeyboardEvent<HTMLDivElement>) {
-    if (e.key === "Escape") {
-      // First Esc lets go of a highlighted pin; the next one is the pane's.
-      if (highlight && !isTypingTarget(e.target)) {
-        e.preventDefault();
-        setHighlight(null);
-      }
-      return;
-    }
     if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
     if (e.altKey || e.metaKey || e.ctrlKey || e.shiftKey || isTypingTarget(e.target)) return;
     if (e.target instanceof HTMLVideoElement || files.length < 2) return;
@@ -217,6 +225,8 @@ export function TaskReviewTab({
     ? feedbackFirst(fileComments(selected, teamRounds, outsideRounds, { nameOf, roundFileNames, comments: task.comments }))
     : [];
   const pinnedKeys = pinnedCommentKeys(comments, pins.map((p) => p.key));
+  // A highlight whose pin isn't on the shown file any more (a newer round loaded) lets go.
+  const active = highlight && pinnedKeys.has(highlight.key) ? highlight : null;
   const merged = mergeReviewRounds(teamRounds, outsideRounds, nameOf);
   const outsideAnswered = outsideStep?.state === "done" || outsideStep?.state === "changes" || outsideRounds.some((r) => r.decidedAt);
 
@@ -230,10 +240,11 @@ export function TaskReviewTab({
         myDecision: Boolean(myRequest),
         canSendOutside: reviewSendGate(task, memberId).allowed,
         canActOnApproval: canActOnApproval(task, memberId),
+        canChangeApprovers: perms.canEdit && !task.completedAt,
         paused: Boolean(task.approval?.paused),
         teamDeciders,
         assigneeName,
-        fileCount: myFiles.length || files.length,
+        fileCount: myFiles.length,
       })
     : null;
 
@@ -246,9 +257,11 @@ export function TaskReviewTab({
       el?.focus({ preventScroll: true });
     } else if (action.kind === "send_outside") {
       setSendingOutside(true);
-    } else if (action.kind === "team_send") {
+    } else if (action.kind === "team_send" || action.kind === "team_setup" || action.kind === "team_decide") {
+      // The Team approver block (Task tab) takes the request when it mounts: Ready for approval, the
+      // setup, or its decision buttons.
       onGoToStep?.("team");
-      requestApprovalAction(task.id, "send");
+      requestApprovalAction(task.id, action.kind === "team_send" ? "send" : action.kind === "team_setup" ? "setup" : "decide");
     } else {
       onGoToStep?.(action.role);
     }
@@ -262,6 +275,7 @@ export function TaskReviewTab({
   const selectComment = (key: string) => setHighlight((current) => toggleHighlight(current, key, "comment"));
 
   return (
+    <>
     <div className="@container/review" onKeyDown={onKeyDown} data-review-tab="">
       {next ? (
         <StatusLine
@@ -318,7 +332,7 @@ export function TaskReviewTab({
                   comment={c}
                   domId={reviewCommentDomId(task.id, c.key)}
                   pinned={pinnedKeys.has(c.key)}
-                  active={highlight?.key === c.key}
+                  active={active?.key === c.key}
                   onSelect={() => selectComment(c.key)}
                 />
               ))}
@@ -377,7 +391,7 @@ export function TaskReviewTab({
             </section>
           ) : null}
 
-          {selected && perms.canComment ? <FileCommentBox task={task} memberId={memberId} file={selected} label={selectedLabel?.label ?? selected.name} /> : null}
+          {selected && perms.canComment ? <FileCommentBox key={selected.attachmentId} task={task} memberId={memberId} file={selected} label={selectedLabel?.label ?? selected.name} /> : null}
         </section>
 
         {/* A smaller preview of the shown file, with the outside reviewer's pins (amber). */}
@@ -386,11 +400,11 @@ export function TaskReviewTab({
             ref={previewRef}
             tabIndex={files.length ? 0 : -1}
             aria-label={selectedLabel ? `${selectedLabel.label}. Use the left and right arrow keys for the other files.` : "No files yet"}
-            className="relative flex min-h-[10rem] items-center justify-center overflow-auto rounded-[10px] border border-zinc-200 bg-zinc-100 p-3 outline-none focus-visible:ring-2 focus-visible:ring-accent-400 @min-[44rem]/review:min-h-[14rem] @min-[44rem]/review:max-h-[24rem] [&_[data-pin-key]]:bg-amber-500 [&_[data-pin-key]:hover]:bg-amber-600 [&_[data-pin-key][data-active]]:scale-125 [&_[data-pin-key][data-active]]:bg-amber-700 [&_[data-pin-key]]:transition-transform [&_img]:max-h-[14rem] @min-[44rem]/review:[&_img]:max-h-[20rem]"
+            className="relative flex min-h-[10rem] justify-center overflow-auto rounded-[10px] border border-zinc-200 bg-zinc-100 p-3 outline-none focus-visible:ring-2 focus-visible:ring-accent-400 @min-[44rem]/review:min-h-[14rem] @min-[44rem]/review:max-h-[24rem] [&_[data-pin-key]]:bg-amber-500 [&_[data-pin-key]:hover]:bg-amber-600 [&_[data-pin-key][data-active]]:scale-125 [&_[data-pin-key][data-active]]:bg-amber-700 [&_[data-pin-key]]:transition-transform [&_img]:max-h-[14rem] @min-[44rem]/review:[&_img]:max-h-[20rem]"
             data-review-preview=""
           >
             {selected ? (
-              <div className="w-full">
+              <div className="my-auto w-full">
                 <ReviewViewer
                   key={selected.attachmentId}
                   file={{
@@ -402,14 +416,14 @@ export function TaskReviewTab({
                     downloadHref: `/attachments/${selected.attachmentId}?download`,
                   }}
                   pins={pins}
-                  activePin={highlight?.key ?? null}
+                  activePin={active?.key ?? null}
                   onSelectPin={(key) => setHighlight((current) => toggleHighlight(current, key, "pin"))}
                 />
               </div>
             ) : loadingOutside ? (
-              <span className="skeleton h-32 w-28 rounded" aria-hidden />
+              <span className="skeleton my-auto h-32 w-28 rounded" aria-hidden />
             ) : (
-              <p className="max-w-xs text-center text-sm text-zinc-500">
+              <p className="my-auto max-w-xs text-center text-sm text-zinc-500">
                 The files show here once the task is sent{teamStep ? " for approval" : " for review"}.
               </p>
             )}
@@ -433,8 +447,8 @@ export function TaskReviewTab({
       {/* History: the round's files with each reviewer's state, then every round. Closed by default. */}
       <div className="mt-5 space-y-2">
         {files.length > 1 ? (
-          <Disclosure label={`Files in this round`} count={files.length} dataKey="files">
-            <ul className="flex gap-2.5 overflow-x-auto pb-1" aria-label="Files in this round" data-review-strip="">
+          <Disclosure label="Files" count={files.length} dataKey="files">
+            <ul className="flex gap-2.5 overflow-x-auto pb-1" aria-label="Files and each reviewer’s state" data-review-strip="">
               {files.map((f, i) => (
                 <li key={f.attachmentId}>
                   <StripFile
@@ -455,7 +469,7 @@ export function TaskReviewTab({
           </Disclosure>
         ) : null}
         {merged.length || loadingOutside ? (
-          <Disclosure label="History" count={merged.length} countWord={merged.length === 1 ? "round" : "rounds"} dataKey="history">
+          <Disclosure label="History" count={merged.length ? merged.length : null} countWord={merged.length === 1 ? "round" : "rounds"} dataKey="history">
             {merged.length ? (
               <ul className="space-y-1.5" data-review-rounds="">
                 {merged.map((r) => (
@@ -474,8 +488,9 @@ export function TaskReviewTab({
         ) : null}
       </div>
 
-      {sendingOutside ? <SendReviewDialog task={task} onClose={() => setSendingOutside(false)} /> : null}
     </div>
+    {sendingOutside ? <SendReviewDialog task={task} onClose={() => setSendingOutside(false)} /> : null}
+    </>
   );
 }
 
@@ -510,7 +525,9 @@ function StatusLine({
   const about = step.role === "outside" ? outsideStep : step.role === "team" ? teamStep : (teamStep ?? outsideStep);
   const tagRole: "team" | "outside" | null = step.role === "outside" ? "outside" : step.role === "team" ? "team" : null;
   const tagName = tagRole === "outside" ? outsideName : tagRole === "team" ? teamName : "";
-  const ActionIcon = step.action?.kind === "review" ? Check : step.action?.label.startsWith("Upload") ? Upload : Send;
+  const sent = about?.sentAt && (about.state === "current" || about.state === "changes" || about.state === "rejected") ? about.sentAt : null;
+  const due = about?.dueOn && (about.state === "current" || about.state === "locked") ? about.dueOn : null;
+  const ActionIcon = step.action?.kind === "review" || step.action?.kind === "team_decide" ? Check : step.action?.label.startsWith("Upload") ? Upload : Send;
   const amber = step.role === "outside";
   return (
     <section
@@ -532,16 +549,16 @@ function StatusLine({
           <p className="mt-1 text-sm leading-5 font-medium text-zinc-900" data-review-next="">
             {step.text}
           </p>
-          {about && (about.sentAt || about.dueOn) && step.role !== "done" ? (
+          {about && (sent || due) && step.role !== "done" ? (
             <p className="mt-0.5 text-xs text-zinc-500" data-review-status-detail="">
-              {about.sentAt ? (
+              {sent ? (
                 <>
-                  Sent <LocalDay iso={about.sentAt} />
+                  Sent <LocalDay iso={sent} />
                   {about.sentBy ? ` by ${nameOf(about.sentBy)}` : ""}
                 </>
               ) : null}
-              {about.sentAt && about.dueOn && (about.state === "current" || about.state === "locked") ? " · " : null}
-              {about.dueOn && (about.state === "current" || about.state === "locked") ? `due ${formatDueDate(about.dueOn)}` : null}
+              {sent && due ? " · " : null}
+              {due ? `due ${formatDueDate(due)}` : null}
             </p>
           ) : null}
         </div>
@@ -630,7 +647,8 @@ function Disclosure({
   children,
 }: {
   label: string;
-  count: number;
+  // null = not known yet (loading): no count.
+  count: number | null;
   countWord?: string;
   dataKey: string;
   children: ReactNode;
@@ -640,10 +658,12 @@ function Disclosure({
       <summary className="flex cursor-pointer list-none items-center gap-1.5 rounded-[10px] px-3 py-2 text-[13px] font-medium text-zinc-700 select-none hover:bg-zinc-50 focus-visible:outline-2 focus-visible:outline-accent-500 [&::-webkit-details-marker]:hidden">
         <ChevronDown className="size-3.5 -rotate-90 text-zinc-400 transition-transform group-open:rotate-0" aria-hidden />
         {label}
-        <span className="font-normal text-zinc-500">
-          · {count}
-          {countWord ? ` ${countWord}` : ""}
-        </span>
+        {count !== null ? (
+          <span className="font-normal text-zinc-500">
+            · {count}
+            {countWord ? ` ${countWord}` : ""}
+          </span>
+        ) : null}
       </summary>
       <div className="px-3 pt-1 pb-3">{children}</div>
     </details>
