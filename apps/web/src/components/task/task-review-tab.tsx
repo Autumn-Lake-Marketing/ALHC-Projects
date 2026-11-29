@@ -46,6 +46,7 @@ import {
 } from "@alhc/core/review-tab";
 import { ReviewViewer, type ViewerPin } from "@/components/review/review-viewer";
 import { isTypingTarget } from "@/components/shortcuts/keyboard";
+import { openPopoverCount } from "@/components/overlay-registry";
 import { TalkButton, DictationInterim } from "@/components/dictation-button";
 import { textareaTarget, useDictation } from "@/lib/dictation";
 import { useServerAction } from "@/components/toast";
@@ -149,12 +150,6 @@ export function TaskReviewTab({
   const previewRef = useRef<HTMLDivElement>(null);
   const decisionId = `review-my-decision-${task.id}`;
 
-  // A pin picked on the file brings its comment into view; a comment picked brings its pin into view.
-  useEffect(() => {
-    if (!highlight) return;
-    if (highlight.from === "pin") scrollIntoViewGently(document.getElementById(reviewCommentDomId(task.id, highlight.key)));
-    else scrollIntoViewGently(previewRef.current?.querySelector(`[data-pin-key="${CSS.escape(highlight.key)}"]`) ?? null);
-  }, [highlight, task.id]);
 
   const roundFileNames = (round: Pick<ApprovalRound, "attachmentIds">) =>
     round.attachmentIds.flatMap((id) => task.attachments.filter((a) => a.id === id).map((a) => a.fileName));
@@ -180,15 +175,38 @@ export function TaskReviewTab({
       ? firstName(task.externalReview.latest.recipientName ?? task.externalReview.latest.recipientEmail.split("@")[0])
       : "";
 
+  const outsideRoundForFile = selected?.outsideRoundId ? outsideRounds.find((r) => r.id === selected.outsideRoundId) : undefined;
+  const pins: ViewerPin[] =
+    selected && outsideRoundForFile
+      ? outsideRoundForFile.pins
+          .filter((p) => p.assetId === selected.outsideAssetId)
+          .map((p) => ({ key: outsidePinKey(outsideRoundForFile.id, p.number), number: p.number, page: p.page, x: p.x, y: p.y, time: p.time, body: p.body }))
+      : [];
+  const comments = selected
+    ? feedbackFirst(fileComments(selected, teamRounds, outsideRounds, { nameOf, roundFileNames, comments: task.comments }))
+    : [];
+  const pinnedKeys = pinnedCommentKeys(comments, pins.map((p) => p.key));
+  // A highlight whose pin isn't on the shown file any more (a newer round loaded) lets go.
+  const active = highlight && pinnedKeys.has(highlight.key) ? highlight : null;
+
   // The first Esc lets go of a highlighted pin (wherever the focus is), the next one is the pane's: this
   // listener on the document runs before the pane's on the window, which skips a handled Escape.
-  const hasHighlight = highlight !== null;
+  // A pin picked on the file brings its comment into view; a comment picked brings its pin into view.
+  useEffect(() => {
+    if (!highlight) return;
+    if (highlight.from === "pin") scrollIntoViewGently(document.getElementById(reviewCommentDomId(task.id, highlight.key)));
+    else scrollIntoViewGently(previewRef.current?.querySelector(`[data-pin-key="${CSS.escape(highlight.key)}"]`) ?? null);
+  }, [highlight, task.id]);
+
+  const hasHighlight = active !== null;
   useEffect(() => {
     if (!hasHighlight) return;
     const onKey = (e: globalThis.KeyboardEvent) => {
       if (e.key !== "Escape" || e.defaultPrevented || isTypingTarget(e.target)) return;
       // A dialog over the card (not the full-screen pane itself) handles its own Escape.
       if (document.querySelector('[role="dialog"]:not([data-task-pane]), [role="alertdialog"]')) return;
+      // An open menu closes first (its own Escape listener doesn't look at defaultPrevented).
+      if (openPopoverCount() > 0) return;
       e.preventDefault();
       setHighlight(null);
     };
@@ -214,19 +232,6 @@ export function TaskReviewTab({
     );
   }
 
-  const outsideRoundForFile = selected?.outsideRoundId ? outsideRounds.find((r) => r.id === selected.outsideRoundId) : undefined;
-  const pins: ViewerPin[] =
-    selected && outsideRoundForFile
-      ? outsideRoundForFile.pins
-          .filter((p) => p.assetId === selected.outsideAssetId)
-          .map((p) => ({ key: outsidePinKey(outsideRoundForFile.id, p.number), number: p.number, page: p.page, x: p.x, y: p.y, time: p.time, body: p.body }))
-      : [];
-  const comments = selected
-    ? feedbackFirst(fileComments(selected, teamRounds, outsideRounds, { nameOf, roundFileNames, comments: task.comments }))
-    : [];
-  const pinnedKeys = pinnedCommentKeys(comments, pins.map((p) => p.key));
-  // A highlight whose pin isn't on the shown file any more (a newer round loaded) lets go.
-  const active = highlight && pinnedKeys.has(highlight.key) ? highlight : null;
   const merged = mergeReviewRounds(teamRounds, outsideRounds, nameOf);
   const outsideAnswered = outsideStep?.state === "done" || outsideStep?.state === "changes" || outsideRounds.some((r) => r.decidedAt);
 
@@ -257,11 +262,10 @@ export function TaskReviewTab({
       el?.focus({ preventScroll: true });
     } else if (action.kind === "send_outside") {
       setSendingOutside(true);
-    } else if (action.kind === "team_send" || action.kind === "team_setup" || action.kind === "team_decide") {
-      // The Team approver block (Task tab) takes the request when it mounts: Ready for approval, the
-      // setup, or its decision buttons.
+    } else if (action.kind === "team_send" || action.kind === "team_setup") {
+      // The Team approver block (Task tab) takes the request when it mounts: Ready for approval or the setup.
       onGoToStep?.("team");
-      requestApprovalAction(task.id, action.kind === "team_send" ? "send" : action.kind === "team_setup" ? "setup" : "decide");
+      requestApprovalAction(task.id, action.kind === "team_send" ? "send" : "setup");
     } else {
       onGoToStep?.(action.role);
     }
@@ -525,9 +529,11 @@ function StatusLine({
   const about = step.role === "outside" ? outsideStep : step.role === "team" ? teamStep : (teamStep ?? outsideStep);
   const tagRole: "team" | "outside" | null = step.role === "outside" ? "outside" : step.role === "team" ? "team" : null;
   const tagName = tagRole === "outside" ? outsideName : tagRole === "team" ? teamName : "";
-  const sent = about?.sentAt && (about.state === "current" || about.state === "changes" || about.state === "rejected") ? about.sentAt : null;
+  // "Sent …" only for a step that went out this round (not under "the email didn't go out").
+  const sent =
+    about?.sentAt && step.tone !== "red" && (about.state === "current" || about.state === "changes" || about.state === "rejected") ? about.sentAt : null;
   const due = about?.dueOn && (about.state === "current" || about.state === "locked") ? about.dueOn : null;
-  const ActionIcon = step.action?.kind === "review" || step.action?.kind === "team_decide" ? Check : step.action?.label.startsWith("Upload") ? Upload : Send;
+  const ActionIcon = step.action?.kind === "review" || step.action?.label === "Decide" ? Check : step.action?.label.startsWith("Upload") ? Upload : Send;
   const amber = step.role === "outside";
   return (
     <section

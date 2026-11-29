@@ -138,7 +138,8 @@ test("team: the approver's turn, someone else waits, changes go back with the ne
   // A round with only text: decide in the Team approver block, never "review the files".
   const textOnly = reviewNextStep(pending, facts({ myDecision: true, fileCount: 0 }));
   assert.equal(textOnly.text, "Your turn: approve or ask for changes.");
-  assert.deepEqual(textOnly.action, { kind: "team_decide", label: "Decide" });
+  // It opens the Team approver block with all three choices (nothing picked for them).
+  assert.deepEqual(textOnly.action, { kind: "open_block", role: "team", label: "Decide" });
   assert.equal(reviewNextStep(pending, facts()).text, "Waiting on Dana to approve.");
 
   const changes = trackOf(approvalTask([teamRound({ status: "changes_requested", requests: [request({ status: "changes_requested" })] })]));
@@ -183,6 +184,17 @@ test("team then outside (sequential) and both at once (parallel)", () => {
   );
   assert.deepEqual(reviewNextStep(failed, facts({ canSendOutside: true })).action, { kind: "open_block", role: "outside", label: "Retry email" });
   assert.equal(reviewNextStep(failed, facts({ myDecision: true, fileCount: 1 })).tone, "red");
+
+  // Parallel, only the outside review withdrawn while the team round is open: Send it again.
+  const outsideWithdrawn = trackOf(
+    approvalTask([teamRound({})], {
+      externalReview: { reviewer, saved: reviewer, plan: { order: "parallel", dueOn: null }, latest: check({ status: "cancelled", createdAt: "2026-11-20T10:05:00Z" }) },
+    }),
+  );
+  const resend = reviewNextStep(outsideWithdrawn, facts({ canSendOutside: true }));
+  assert.deepEqual(resend.action, { kind: "send_outside", label: "Send to Tester" });
+  assert.equal(resend.text, "Withdrawn. Send it to Tester to review.");
+  assert.equal(reviewNextStep(outsideWithdrawn, facts()).text, "Waiting on Dana to approve.");
 
   // Team approved, then the outside round was withdrawn: send it again, not "nothing to review".
   const withdrawnOutside = trackOf(
