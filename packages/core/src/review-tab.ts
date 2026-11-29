@@ -337,7 +337,8 @@ export function reviewFileLabel(name: string, index: number, contentType: string
   const candidate = prefixed ? prefixed[1] : trimmed;
   const ext = candidate.match(/\.([A-Za-z0-9]{1,6})$/)?.[1] ?? "";
   const base = ext ? candidate.slice(0, -(ext.length + 1)) : candidate;
-  if (base && !HASH_BASE.test(base)) {
+  // A hash has at least one letter a–f: digits-only names (timestamps, invoice numbers) are real names.
+  if (base && !(HASH_BASE.test(base) && /[a-f]/i.test(base))) {
     return { label: candidate, stored: candidate === trimmed ? null : trimmed };
   }
   const word = kindWord(candidate, contentType);
@@ -361,13 +362,16 @@ export function feedbackFirst<T extends Pick<FileComment, "role" | "round">>(com
 export type NextStepAction =
   // The viewer decides now: their per-file review is right below.
   | { kind: "review"; label: string }
+  // The viewer decides a round without files: in the Team approver block (its decision buttons).
+  | { kind: "team_decide"; label: string }
   // The outside review goes out from here (the Send review check screen, which also uploads files).
   | { kind: "send_outside"; label: string }
   // The team round goes out (again) from the Team approver block on the Task tab (Ready for approval,
   // which also uploads files).
   | { kind: "team_send"; label: string }
-  // Something only a block on the Task tab does (mark the feedback read, finish the setup, retry the
-  // outside reviewer's email).
+  // The approval setup (choose the approvers), from the Team approver block.
+  | { kind: "team_setup"; label: string }
+  // Something only a block on the Task tab does (mark the feedback read, retry the outside reviewer's email).
   | { kind: "open_block"; role: "team" | "outside"; label: string };
 
 export type NextStep = {
@@ -387,13 +391,15 @@ export type NextStepFacts = {
   canSendOutside: boolean;
   // The viewer may act on the approval (an Editor, or the assignee while Commenter+: canActOnApproval).
   canActOnApproval: boolean;
+  // The viewer may choose the approvers (an Editor, the task not completed): the setup's own gate.
+  canChangeApprovers: boolean;
   // The team round's changes / rejection is waiting to be marked read.
   paused: boolean;
   // First names of the approvers who asked for changes / rejected on the latest team round.
   teamDeciders: string[];
   // First name of the task's assignee, or null.
   assigneeName: string | null;
-  // Files in the round shown (for "review 2 files").
+  // Files in the viewer's open team round (0 = a round with only text).
   fileCount: number;
 };
 
@@ -403,8 +409,10 @@ function andNames(names: string[]): string {
 }
 
 function filesWord(n: number): string {
-  return n <= 0 ? "the files" : n === 1 ? "the file" : `${n} files`;
+  return n === 1 ? "the file" : `${n} files`;
 }
+
+const EMAIL_FAILED = "The email didn’t go out";
 
 // Mirrors the step track (approvalTrack): reads its states, never decides anything the database decides.
 export function reviewNextStep(
@@ -423,7 +431,7 @@ export function reviewNextStep(
     return {
       role: "done",
       tone: "green",
-      text: done.status === "Completed" ? "Done. The task is complete." : `Approved${outside ? " by everyone" : ""}. Nothing left to review.`,
+      text: done.status === "Completed" ? "Done. The task is complete." : `Approved${team && outside ? " by everyone" : ""}. Nothing left to review.`,
       action: null,
     };
   }
@@ -458,12 +466,32 @@ export function reviewNextStep(
     };
   }
 
-  // The viewer's turn.
-  if (facts.myDecision) {
-    return { role: "team", tone: "blue", text: `Your turn: review ${filesWord(facts.fileCount)} and approve or ask for changes.`, action: { kind: "review", label: "Review the files" } };
+  // The outside reviewer's email didn't go out (in the parallel order too, while the team reviews).
+  const outsideWaiting = outside?.state === "current" && Boolean(outside.sentAt);
+  if (outsideWaiting && outside?.status === EMAIL_FAILED) {
+    return {
+      role: "outside",
+      tone: "red",
+      text: `The email to ${outsideFirst} didn’t go out.${facts.canSendOutside ? " Retry it, or copy the review link." : ""}`,
+      action: facts.canSendOutside ? { kind: "open_block", role: "outside", label: "Retry email" } : null,
+    };
   }
 
-  const outsideWaiting = outside?.state === "current" && Boolean(outside.sentAt);
+  // The viewer's turn.
+  if (facts.myDecision) {
+    return facts.fileCount > 0
+      ? { role: "team", tone: "blue", text: `Your turn: review ${filesWord(facts.fileCount)} and approve or ask for changes.`, action: { kind: "review", label: "Review the files" } }
+      : { role: "team", tone: "blue", text: "Your turn: approve or ask for changes.", action: { kind: "team_decide", label: "Decide" } };
+  }
+
+  // Ready to send to the outside reviewer: after the team (sequential), or skipped when the team round went
+  // out (parallel; it can still go while the round is open).
+  const outsideSendable = outside?.state === "current" && !outside.sentAt;
+  if (outsideSendable && facts.canSendOutside) {
+    const lead = team?.state === "done" ? "The team approved. " : team?.state === "current" ? `${outsideFirst} hasn’t been sent this round yet. ` : "";
+    return { role: "outside", tone: "amber", text: `${lead}Send it to ${outsideFirst} to review.`, action: { kind: "send_outside", label: `Send to ${outsideFirst}` } };
+  }
+
   if (team?.state === "current") {
     const teamText = team.status.replace(/^Waiting on /, "");
     if (track.order === "parallel" && outsideWaiting) {
@@ -472,44 +500,33 @@ export function reviewNextStep(
     const after = outside?.state === "locked" ? ` ${outsideFirst} gets it after that.` : "";
     return { role: "team", tone: "blue", text: team.status.startsWith("Waiting on ") ? `Waiting on ${teamText} to approve.${after}` : `${team.status}.${after}`, action: null };
   }
-  if (outsideWaiting && outside?.status === "The email didn’t go out") {
-    return {
-      role: "outside",
-      tone: "red",
-      text: `The email to ${outsideFirst} didn’t go out.${facts.canSendOutside ? " Retry it, or copy the review link." : ""}`,
-      action: facts.canSendOutside ? { kind: "open_block", role: "outside", label: "Retry email" } : null,
-    };
-  }
   if (outsideWaiting) {
     return { role: "outside", tone: "amber", text: `Waiting on ${outsideFirst} to review.`, action: null };
   }
-  if (outside?.state === "current") {
-    return facts.canSendOutside
-      ? { role: "outside", tone: "amber", text: `${team?.state === "done" ? "The team approved. " : ""}Send it to ${outsideFirst} to review.`, action: { kind: "send_outside", label: `Send to ${outsideFirst}` } }
-      : { role: "outside", tone: "amber", text: `${team?.state === "done" ? "The team approved. " : ""}It goes to ${outsideFirst} next.`, action: null };
+  if (outsideSendable) {
+    return { role: "outside", tone: "amber", text: `${team?.state === "done" ? "The team approved. " : ""}It goes to ${outsideFirst} next.`, action: null };
   }
-  if (team && team.state === "waiting") {
-    if (!team.personIds.length) {
-      return {
-        role: "team",
-        tone: "grey",
-        text: "Nobody approves this yet. Choose the approvers to finish the setup.",
-        action: facts.canActOnApproval ? { kind: "open_block", role: "team", label: "Finish setup" } : null,
-      };
-    }
-    return {
-      role: "work",
-      tone: "grey",
-      text: facts.canActOnApproval ? "Not sent for approval yet." : `Not sent for approval yet. ${assignee} sends it when it’s ready.`,
-      action: facts.canActOnApproval ? { kind: "team_send", label: track.round ? `Send round ${nextRound}` : "Send for approval" } : null,
-    };
-  }
-  if (track.kind === "outside" && outside?.state === "waiting") {
+  // The outside round was withdrawn or replaced: an outside-only task, or after the team approved.
+  if (outside?.state === "waiting" && (track.kind === "outside" || team?.state === "done")) {
     return {
       role: "outside",
       tone: "grey",
       text: `${outside.status}.`,
-      action: facts.canSendOutside ? { kind: "send_outside", label: `Send round ${nextRound}` } : null,
+      action: facts.canSendOutside ? { kind: "send_outside", label: track.kind === "outside" ? `Send round ${nextRound}` : `Send to ${outsideFirst}` } : null,
+    };
+  }
+  if (team && team.state === "waiting") {
+    if (!team.personIds.length) {
+      return facts.canChangeApprovers
+        ? { role: "team", tone: "grey", text: "Nobody approves this yet. Choose the approvers to finish the setup.", action: { kind: "team_setup", label: "Finish setup" } }
+        : { role: "team", tone: "grey", text: "Nobody approves this yet. Ask an Editor to choose the approvers.", action: null };
+    }
+    const before = track.round ? `Round ${track.round} was withdrawn.` : "Not sent for approval yet.";
+    return {
+      role: "work",
+      tone: "grey",
+      text: facts.canActOnApproval ? `${before}${track.round ? " Send it again when it’s ready." : ""}` : `${before} ${assignee} sends it when it’s ready.`,
+      action: facts.canActOnApproval ? { kind: "team_send", label: track.round ? `Send round ${nextRound}` : "Send for approval" } : null,
     };
   }
   return { role: "work", tone: "grey", text: "Nothing to review right now.", action: null };

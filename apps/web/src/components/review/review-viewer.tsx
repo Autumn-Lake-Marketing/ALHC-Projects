@@ -321,6 +321,9 @@ function VideoView({ file, pins, activePin, onPick, onSelectPin }: ViewProps) {
                       onSelectPin?.(p.key);
                     }}
                     aria-label={`Comment ${p.number} at ${timeLabel(p.time ?? 0)}: ${p.body || "(no text yet)"}`}
+                    data-pin-key={p.key}
+                    data-active={activePin === p.key ? "" : undefined}
+                    aria-pressed={onSelectPin ? activePin === p.key : undefined}
                     data-tooltip={`${timeLabel(p.time ?? 0)} · ${p.body}`}
                     className={`${pinClass(activePin === p.key)} top-1/2 size-5 text-2xs`}
                     style={{ left: `${Math.min(100, ((p.time ?? 0) / duration) * 100)}%` }}
