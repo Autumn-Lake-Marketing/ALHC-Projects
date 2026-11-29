@@ -1,31 +1,47 @@
 "use client";
 
-// Nov 24 batch 45: the task card's Review tab (docs/design/task-card/png/06-review-tab.png). A focused view of
-// the review: the selected file large, with the outside reviewer's pins in amber; a strip of the round's files
-// with each reviewer's status on each file (blue = Team approver, amber = Outside reviewer); the viewer's card
-// (a pending team approver reviews file by file here, through the same per-file review as the task card); the
-// comments on the file; and every round, the team's and the outside reviewer's, newest first. Two columns when
-// the pane is wide, stacked in the side pane and on phones. ← / → move between files.
+// The task card's Review tab. Nov 24 batch 45 built it (docs/design/task-card/png/06-review-tab.png); Nov 29
+// batch 46 cleaned it up after Avi's notes (docs/design/review-tab/: the status said three times, the comment
+// box in the middle of it, the reviewer's comments buried under the image). Top to bottom now:
+//   1. One status line: what happens next, who acts (the blue Team approver / amber Outside reviewer tag),
+//      the round, and the one main button for that step (reviewNextStep in @alhc/core/review-tab).
+//   2. The feedback on the shown file first (the newest round's on top), next to a smaller preview with the
+//      outside reviewer's pins. A pin and its comment light up together, whichever is clicked; Esc lets go.
+//      A pending team approver's per-file review sits under the feedback; the comment box comes last, so
+//      writing never hides what the reviewers said.
+//   3. Collapsed history: the round's files with each reviewer's state, and every round, newest first.
+// Two columns when the pane is wide, stacked (feedback first) in the side pane and on phones. ← / → move
+// between files. Nothing here decides anything: the approval logic is the database's and the step track's.
 
-import { useEffect, useId, useRef, useState, useSyncExternalStore, type KeyboardEvent } from "react";
-import { Check, CircleDot, Clock, FileText, Lock, MessageSquare, Send } from "lucide-react";
-import { approvalTrack, type TrackStep } from "@alhc/core/approval-track";
+import { useEffect, useId, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from "react";
+import { Check, ChevronDown, ChevronLeft, ChevronRight, CircleDot, Clock, FileText, Lock, MessageSquare, Send, Upload } from "lucide-react";
+import { approvalTrack, type ApprovalTrack, type TrackStep } from "@alhc/core/approval-track";
 import { approverReviewFiles } from "@alhc/core/approver-review";
+import { reviewSendGate } from "@alhc/core/external-review";
 import type { Profile } from "@alhc/core/api/people/model";
 import type { ApprovalRound, TaskDetail } from "@alhc/core/api/task-pane/model";
 import { displayName } from "@alhc/core/people";
 import { taskPermissions } from "@alhc/core/permissions";
 import { reviewMediaKind, type TaskReviewRound } from "@alhc/core/review-checks";
 import {
+  feedbackFirst,
   fileCommentBody,
   fileComments,
   mergeReviewRounds,
   outsideFileChip,
+  outsidePinKey,
+  pinnedCommentKeys,
+  toggleHighlight,
+  reviewFileLabel,
+  reviewNextStep,
   reviewTabFiles,
   stepFile,
   teamFileChip,
   type FileChip,
+  type FileComment,
   type MergedRound,
+  type NextStep,
+  type ReviewHighlight,
   type ReviewTabFile,
 } from "@alhc/core/review-tab";
 import { ReviewViewer, type ViewerPin } from "@/components/review/review-viewer";
@@ -38,9 +54,11 @@ import { loadTaskReviews } from "@/lib/actions/reviews";
 import { formatDueDate } from "@/lib/dates";
 import { addPendingComment, dropPendingComment, settlePendingComment } from "./pending-comments-store";
 import { ApproverReview } from "./approver-review";
-import { RoleTag, weekdayDate } from "./approval-track";
+import { RoleTag } from "./approval-track";
+import { requestApprovalAction } from "./approval-action";
 import { reviewsReloaded, useReviewEvents } from "./review-events";
-import { Avatar } from "@/components/avatar";
+import { SendReviewDialog } from "./send-review-dialog";
+import { canActOnApproval } from "./task-approval-banner";
 
 const noop = () => () => {};
 
@@ -53,11 +71,33 @@ function LocalDay({ iso }: { iso: string }) {
 
 const firstName = (name: string) => name.trim().split(/\s+/)[0] || name;
 
-function fileCountWords(n: number): string {
-  return n === 1 ? "the file" : n === 2 ? "both files" : `all ${n} files`;
+// Smooth scrolling unless the viewer asked for less motion.
+function scrollIntoViewGently(el: Element | null) {
+  if (!el) return;
+  const reduce = typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+  el.scrollIntoView({ block: "nearest", inline: "nearest", behavior: reduce ? "auto" : "smooth" });
 }
 
-export function TaskReviewTab({ task, profiles, memberId }: { task: TaskDetail; profiles: Profile[]; memberId: string }) {
+// The id of a comment's row (a pin scrolls it into view).
+export function reviewCommentDomId(taskId: string, key: string): string {
+  return `review-comment-${taskId}-${key.replace(/[^A-Za-z0-9_-]/g, "-")}`;
+}
+
+export function TaskReviewTab({
+  task,
+  profiles,
+  memberId,
+  onGoToStep,
+  initialOutsideRounds,
+}: {
+  task: TaskDetail;
+  profiles: Profile[];
+  memberId: string;
+  // Opens the Task tab at the Team approver / Outside reviewer block (the card's step-track jump).
+  onGoToStep?: (role: "team" | "outside") => void;
+  // The outside reviewer's rounds when the caller already has them (the tests); else they load here.
+  initialOutsideRounds?: TaskReviewRound[];
+}) {
   const profilesById = new Map(profiles.map((p) => [p.id, p]));
   const nameOf = (id: string) => {
     const p = profilesById.get(id);
@@ -72,7 +112,7 @@ export function TaskReviewTab({ task, profiles, memberId }: { task: TaskDetail; 
 
   // The outside reviewer's rounds (files, pins), as the Reviews tab reads them; reloaded after a review is
   // sent, sent again, or withdrawn in this browser (review-events.ts), and when the task changes.
-  const [rounds, setRounds] = useState<TaskReviewRound[] | null | undefined>(hasOutside ? undefined : []);
+  const [rounds, setRounds] = useState<TaskReviewRound[] | null | undefined>(initialOutsideRounds ?? (hasOutside ? undefined : []));
   const { version } = useReviewEvents(task.id);
   useEffect(() => {
     if (!hasOutside) return;
@@ -84,7 +124,8 @@ export function TaskReviewTab({ task, profiles, memberId }: { task: TaskDetail; 
         setRounds(loaded ?? []);
         reviewsReloaded(task.id, startedAt);
       })
-      .catch(() => live && setRounds(null));
+      // A failed reload keeps what's on screen (the reviewer's pins don't vanish); nothing loaded yet = say so.
+      .catch(() => live && setRounds((current) => current ?? null));
     return () => {
       live = false;
     };
@@ -93,26 +134,38 @@ export function TaskReviewTab({ task, profiles, memberId }: { task: TaskDetail; 
   const loadingOutside = hasOutside && rounds === undefined;
 
   const files = reviewTabFiles(teamRounds, outsideRounds, task.attachments);
+  const labels = files.map((f, i) => reviewFileLabel(f.name, i, f.contentType));
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [activePin, setActivePin] = useState<string | null>(null);
+  const [highlight, setHighlight] = useState<ReviewHighlight>(null);
+  const [sendingOutside, setSendingOutside] = useState(false);
   const index = Math.max(0, files.findIndex((f) => f.attachmentId === selectedId));
   const selected = files[index] ?? null;
+  const selectedLabel = selected ? labels[index] : null;
   const select = (attachmentId: string) => {
     setSelectedId(attachmentId);
-    setActivePin(null);
+    setHighlight(null);
   };
+
+  const previewRef = useRef<HTMLDivElement>(null);
+  const decisionId = `review-my-decision-${task.id}`;
+
+  // A pin picked on the file brings its comment into view; a comment picked brings its pin into view.
+  useEffect(() => {
+    if (!highlight) return;
+    if (highlight.from === "pin") scrollIntoViewGently(document.getElementById(reviewCommentDomId(task.id, highlight.key)));
+    else scrollIntoViewGently(previewRef.current?.querySelector(`[data-pin-key="${CSS.escape(highlight.key)}"]`) ?? null);
+  }, [highlight, task.id]);
 
   const roundFileNames = (round: Pick<ApprovalRound, "attachmentIds">) =>
     round.attachmentIds.flatMap((id) => task.attachments.filter((a) => a.id === id).map((a) => a.fileName));
 
-  // The viewer's open decision on a round with files: reviewed file by file in the card.
+  // The viewer's open decision on a round with files: reviewed file by file here.
   const perms = taskPermissions(task);
   const myRequest =
     latest?.status === "pending" && perms.canComment
       ? (latest.requests.find((r) => r.approverId === memberId && r.status === "pending") ?? null)
       : null;
   const myFiles = myRequest && latest ? approverReviewFiles(latest, task.attachments) : [];
-  const viewerIsApprover = Boolean(task.approval?.approverIds.includes(memberId));
 
   const teamName = teamStep
     ? teamStep.personIds.length === 0
@@ -128,6 +181,14 @@ export function TaskReviewTab({ task, profiles, memberId }: { task: TaskDetail; 
       : "";
 
   function onKeyDown(e: KeyboardEvent<HTMLDivElement>) {
+    if (e.key === "Escape") {
+      // First Esc lets go of a highlighted pin; the next one is the pane's.
+      if (highlight && !isTypingTarget(e.target)) {
+        e.preventDefault();
+        setHighlight(null);
+      }
+      return;
+    }
     if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
     if (e.altKey || e.metaKey || e.ctrlKey || e.shiftKey || isTypingTarget(e.target)) return;
     if (e.target instanceof HTMLVideoElement || files.length < 2) return;
@@ -150,23 +211,182 @@ export function TaskReviewTab({ task, profiles, memberId }: { task: TaskDetail; 
     selected && outsideRoundForFile
       ? outsideRoundForFile.pins
           .filter((p) => p.assetId === selected.outsideAssetId)
-          .map((p) => ({ key: `outside:${outsideRoundForFile.id}:${p.number}`, number: p.number, page: p.page, x: p.x, y: p.y, time: p.time, body: p.body }))
+          .map((p) => ({ key: outsidePinKey(outsideRoundForFile.id, p.number), number: p.number, page: p.page, x: p.x, y: p.y, time: p.time, body: p.body }))
       : [];
   const comments = selected
-    ? fileComments(selected, teamRounds, outsideRounds, { nameOf, roundFileNames, comments: task.comments })
+    ? feedbackFirst(fileComments(selected, teamRounds, outsideRounds, { nameOf, roundFileNames, comments: task.comments }))
     : [];
+  const pinnedKeys = pinnedCommentKeys(comments, pins.map((p) => p.key));
   const merged = mergeReviewRounds(teamRounds, outsideRounds, nameOf);
   const outsideAnswered = outsideStep?.state === "done" || outsideStep?.state === "changes" || outsideRounds.some((r) => r.decidedAt);
 
+  // The one status line.
+  const assigneeName = task.assigneeId ? firstName(nameOf(task.assigneeId)) : null;
+  const teamDeciders = (latest?.requests ?? [])
+    .filter((r) => r.status === "changes_requested" || r.status === "rejected")
+    .map((r) => firstName(nameOf(r.approverId)));
+  const next: NextStep | null = track
+    ? reviewNextStep(track, {
+        myDecision: Boolean(myRequest),
+        canSendOutside: reviewSendGate(task, memberId).allowed,
+        canActOnApproval: canActOnApproval(task, memberId),
+        paused: Boolean(task.approval?.paused),
+        teamDeciders,
+        assigneeName,
+        fileCount: myFiles.length || files.length,
+      })
+    : null;
+
+  function runAction(step: NextStep) {
+    const action = step.action;
+    if (!action) return;
+    if (action.kind === "review") {
+      const el = document.getElementById(decisionId);
+      scrollIntoViewGently(el);
+      el?.focus({ preventScroll: true });
+    } else if (action.kind === "send_outside") {
+      setSendingOutside(true);
+    } else if (action.kind === "team_send") {
+      onGoToStep?.("team");
+      requestApprovalAction(task.id, "send");
+    } else {
+      onGoToStep?.(action.role);
+    }
+  }
+
+  // The round the shown file was sent in ("Round 2 version").
+  const fileRound = selected
+    ? (teamRounds.find((r) => r.attachmentIds.includes(selected.attachmentId))?.number ?? outsideRoundForFile?.round ?? null)
+    : null;
+
+  const selectComment = (key: string) => setHighlight((current) => toggleHighlight(current, key, "comment"));
+
   return (
     <div className="@container/review" onKeyDown={onKeyDown} data-review-tab="">
-      <div className="grid gap-[18px] @min-[44rem]/review:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]">
-        {/* The selected file, large, with the outside reviewer's pins (amber). */}
-        <div className="min-w-0">
+      {next ? (
+        <StatusLine
+          step={next}
+          track={track}
+          teamStep={teamStep}
+          outsideStep={outsideStep}
+          teamName={teamName}
+          outsideName={outsideName}
+          nameOf={nameOf}
+          onAction={() => runAction(next)}
+        />
+      ) : null}
+
+      <div className="mt-3.5 grid gap-[18px] @min-[44rem]/review:grid-cols-[minmax(0,1fr)_minmax(0,0.9fr)]" data-review-main="">
+        {/* The feedback on the shown file: first in reading order (and on narrow screens on top). */}
+        <section className="min-w-0" aria-labelledby={`review-feedback-${task.id}`} data-review-feedback="">
+          <div className="mb-2 flex min-w-0 items-center gap-2">
+            <h3 id={`review-feedback-${task.id}`} className="min-w-0 truncate text-[13px] font-semibold text-zinc-900">
+              Feedback{selectedLabel ? <span className="font-normal text-zinc-500"> on {selectedLabel.label}</span> : null}
+            </h3>
+            {files.length > 1 && !(myRequest && myFiles.length) ? (
+              <span className="ml-auto inline-flex shrink-0 items-center gap-0.5 text-xs text-zinc-500" data-review-file-switch="">
+                <button
+                  type="button"
+                  onClick={() => select(files[stepFile(index, files.length, -1)].attachmentId)}
+                  aria-label="Previous file"
+                  data-tooltip="Previous file (←)"
+                  className="btn-icon size-6"
+                >
+                  <ChevronLeft className="size-3.5" aria-hidden />
+                </button>
+                <span aria-live="polite">
+                  File {index + 1} of {files.length}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => select(files[stepFile(index, files.length, 1)].attachmentId)}
+                  aria-label="Next file"
+                  data-tooltip="Next file (→)"
+                  className="btn-icon size-6"
+                >
+                  <ChevronRight className="size-3.5" aria-hidden />
+                </button>
+              </span>
+            ) : null}
+          </div>
+
+          {comments.length ? (
+            <ol className="space-y-1" data-review-comments="">
+              {comments.map((c) => (
+                <CommentRow
+                  key={c.key}
+                  comment={c}
+                  domId={reviewCommentDomId(task.id, c.key)}
+                  pinned={pinnedKeys.has(c.key)}
+                  active={highlight?.key === c.key}
+                  onSelect={() => selectComment(c.key)}
+                />
+              ))}
+            </ol>
+          ) : loadingOutside ? null : (
+            <p className="rounded-lg bg-zinc-50 px-3 py-2.5 text-[12.5px] text-zinc-500" data-review-no-feedback="">
+              {!selected
+                ? "No files yet."
+                : hasOutside && !outsideAnswered && outsideName
+                  ? `No feedback yet. ${outsideName}’s pinned comments show here in yellow after the review.`
+                  : "No feedback on this file yet."}
+            </p>
+          )}
+          {/* The team's notes show at once; the outside reviewer's pins once their rounds load. */}
+          {loadingOutside ? (
+            <div className="mt-2 space-y-2" aria-hidden data-review-comments-loading="">
+              <span className="skeleton block h-4 w-3/4 rounded" />
+              <span className="skeleton block h-4 w-1/2 rounded" />
+            </div>
+          ) : null}
+
+          {/* The viewer's own decision (a pending team approver), file by file. */}
+          {myRequest && latest ? (
+            <section
+              id={decisionId}
+              tabIndex={-1}
+              aria-label="Your review of this file"
+              className="mt-3 scroll-mt-4 rounded-[10px] border border-[#c0d1f1] bg-[#f6f8fd] px-3.5 py-3 outline-none focus-visible:ring-2 focus-visible:ring-accent-400"
+              data-review-my-decision=""
+            >
+              <RoleTag role="team" suffix=" · You" />
+              {myFiles.length && selected && myFiles.some((f) => f.id === selected.attachmentId) ? (
+                <div className="mt-2">
+                  <ApproverReview
+                    variant="panel"
+                    taskId={task.id}
+                    requestId={myRequest.id}
+                    round={latest}
+                    attachments={task.attachments}
+                    fileId={selected.attachmentId}
+                    onSelectFile={select}
+                  />
+                </div>
+              ) : (
+                <p className="mt-2 text-[13px] text-zinc-600">
+                  This round has no files to review one by one.{" "}
+                  {onGoToStep ? (
+                    <button type="button" onClick={() => onGoToStep("team")} className="font-medium text-accent-700 hover:underline">
+                      Decide in the Team approver block
+                    </button>
+                  ) : (
+                    "Decide in the Team approver block on the Task tab."
+                  )}
+                </p>
+              )}
+            </section>
+          ) : null}
+
+          {selected && perms.canComment ? <FileCommentBox task={task} memberId={memberId} file={selected} label={selectedLabel?.label ?? selected.name} /> : null}
+        </section>
+
+        {/* A smaller preview of the shown file, with the outside reviewer's pins (amber). */}
+        <div className="min-w-0" data-review-preview-column="">
           <div
+            ref={previewRef}
             tabIndex={files.length ? 0 : -1}
-            aria-label={selected ? `${selected.name}. Use the left and right arrow keys for the other files.` : "No files yet"}
-            className="relative flex min-h-[18rem] items-center justify-center overflow-auto rounded-[10px] border border-zinc-200 bg-zinc-100 p-4 outline-none focus-visible:ring-2 focus-visible:ring-accent-400 @min-[44rem]/review:min-h-[26rem] @min-[44rem]/review:max-h-[34rem] [&_[data-pin-key]]:bg-amber-500 [&_[data-pin-key]:hover]:bg-amber-600 [&_img]:max-h-[24rem]"
+            aria-label={selectedLabel ? `${selectedLabel.label}. Use the left and right arrow keys for the other files.` : "No files yet"}
+            className="relative flex min-h-[10rem] items-center justify-center overflow-auto rounded-[10px] border border-zinc-200 bg-zinc-100 p-3 outline-none focus-visible:ring-2 focus-visible:ring-accent-400 @min-[44rem]/review:min-h-[14rem] @min-[44rem]/review:max-h-[24rem] [&_[data-pin-key]]:bg-amber-500 [&_[data-pin-key]:hover]:bg-amber-600 [&_[data-pin-key][data-active]]:scale-125 [&_[data-pin-key][data-active]]:bg-amber-700 [&_[data-pin-key]]:transition-transform [&_img]:max-h-[14rem] @min-[44rem]/review:[&_img]:max-h-[20rem]"
             data-review-preview=""
           >
             {selected ? (
@@ -176,29 +396,50 @@ export function TaskReviewTab({ task, profiles, memberId }: { task: TaskDetail; 
                   file={{
                     id: selected.outsideAssetId ?? selected.attachmentId,
                     name: selected.name,
+                    label: selectedLabel?.label,
                     contentType: selected.contentType,
                     src: `/attachments/${selected.attachmentId}?media=1`,
                     downloadHref: `/attachments/${selected.attachmentId}?download`,
                   }}
                   pins={pins}
-                  activePin={activePin}
-                  onSelectPin={setActivePin}
+                  activePin={highlight?.key ?? null}
+                  onSelectPin={(key) => setHighlight((current) => toggleHighlight(current, key, "pin"))}
                 />
               </div>
             ) : loadingOutside ? (
-              <span className="skeleton h-40 w-32 rounded" aria-hidden />
+              <span className="skeleton h-32 w-28 rounded" aria-hidden />
             ) : (
               <p className="max-w-xs text-center text-sm text-zinc-500">
                 The files show here once the task is sent{teamStep ? " for approval" : " for review"}.
               </p>
             )}
           </div>
-          {files.length ? (
-            <ul className="mt-2.5 flex gap-2.5 overflow-x-auto pb-1" aria-label="Files in this round" data-review-strip="">
-              {files.map((f) => (
+          {selected && selectedLabel ? (
+            <p className="mt-1.5 flex min-w-0 items-center gap-1.5 text-xs text-zinc-500" data-review-preview-caption="">
+              <span className="min-w-0 truncate font-medium text-zinc-700" title={selectedLabel.stored ?? selectedLabel.label} data-review-file-name="">
+                {selectedLabel.label}
+              </span>
+              {fileRound ? <span className="shrink-0">· Round {fileRound} version</span> : null}
+              {pins.length ? (
+                <span className="shrink-0">
+                  · {pins.length} {pins.length === 1 ? "pin" : "pins"}
+                </span>
+              ) : null}
+            </p>
+          ) : null}
+        </div>
+      </div>
+
+      {/* History: the round's files with each reviewer's state, then every round. Closed by default. */}
+      <div className="mt-5 space-y-2">
+        {files.length > 1 ? (
+          <Disclosure label={`Files in this round`} count={files.length} dataKey="files">
+            <ul className="flex gap-2.5 overflow-x-auto pb-1" aria-label="Files in this round" data-review-strip="">
+              {files.map((f, i) => (
                 <li key={f.attachmentId}>
                   <StripFile
                     file={f}
+                    label={labels[i]}
                     selected={f.attachmentId === selected?.attachmentId}
                     onSelect={() => select(f.attachmentId)}
                     team={teamStep ? { name: teamName, chip: teamFileChip(teamRounds, f, roundFileNames) } : null}
@@ -211,210 +452,201 @@ export function TaskReviewTab({ task, profiles, memberId }: { task: TaskDetail; 
                 </li>
               ))}
             </ul>
-          ) : null}
-        </div>
-
-        <div className="min-w-0">
-          {/* The viewer's card. */}
-          <div className="rounded-[10px] border border-zinc-200 px-3.5 py-3" data-review-card="">
-            {teamStep ? (
-              <section aria-label="Team approver" className={outsideStep ? "border-b border-zinc-100 pb-3" : ""}>
-                <div className="flex items-center justify-between gap-2 text-xs">
-                  <RoleTag role="team" suffix={viewerIsApprover ? " · You" : undefined} />
-                  <span className="text-zinc-500">{myFiles.length ? "this file" : teamCardState(teamStep)}</span>
-                </div>
-                {myRequest && latest && myFiles.length && selected && myFiles.some((f) => f.id === selected.attachmentId) ? (
-                  <div className="mt-2">
-                    <ApproverReview
-                      variant="panel"
-                      taskId={task.id}
-                      requestId={myRequest.id}
-                      round={latest}
-                      attachments={task.attachments}
-                      fileId={selected.attachmentId}
-                      onSelectFile={select}
-                    />
-                  </div>
-                ) : myRequest ? (
-                  <p className="mt-2 text-[13px] text-zinc-600">
-                    This round has no files to review one by one. Decide in the Team approver block on the Task tab.
-                  </p>
-                ) : (
-                  <TeamSummary step={teamStep} profilesById={profilesById} nameOf={nameOf} />
-                )}
-              </section>
-            ) : null}
-            {outsideStep || task.externalReview?.latest ? (
-              <section aria-label="Outside reviewer" className={teamStep ? "pt-3" : ""}>
-                <div className="flex items-center justify-between gap-2 text-xs">
-                  <RoleTag role="outside" suffix={outsideName ? ` · ${outsideStep?.outside?.name ?? outsideName}` : undefined} />
-                  <span className="text-zinc-500">{outsideCardState(outsideStep, viewerIsApprover && Boolean(myRequest))}</span>
-                </div>
-                <p className="mt-1.5 text-[13px] text-zinc-600" data-review-outside-line="">
-                  {outsideLine(outsideStep, outsideName, files.length, Boolean(myRequest))}
-                </p>
-              </section>
-            ) : null}
-          </div>
-
-          {/* Comments on this file. */}
-          <section className="mt-3.5" aria-labelledby="review-file-comments">
-            <h3 id="review-file-comments" className="mb-2 text-[13px] font-semibold text-zinc-900">
-              Comments on this file
-            </h3>
-            {comments.length ? (
-              <ol className="space-y-2.5" data-review-comments="">
-                {comments.map((c) => {
-                  const key = c.role === "outside" && outsideRoundForFile ? `outside:${outsideRoundForFile.id}:${c.number}` : c.key;
-                  const pinned = c.role === "outside" && pins.some((p) => p.key === key);
-                  return (
-                    <li key={c.key} className="flex gap-2.5 text-[12.5px] leading-[18px]" data-review-comment={c.role}>
-                      <button
-                        type="button"
-                        disabled={!pinned}
-                        onClick={() => setActivePin(key)}
-                        aria-label={pinned ? `Show comment ${c.number} on the file` : `Comment ${c.number}`}
-                        className={`inline-flex size-[22px] shrink-0 items-center justify-center rounded-[99px_99px_99px_2px] border-2 border-white text-[11px] font-bold text-white disabled:cursor-default ${
-                          c.role === "team" ? "bg-accent-500" : c.role === "comment" ? "bg-zinc-500" : "bg-amber-500"
-                        } ${activePin === key ? "ring-2 ring-amber-300" : ""}`}
-                      >
-                        {c.number}
-                      </button>
-                      <span className="min-w-0">
-                        <span className="text-zinc-500">
-                          <b className="font-semibold text-zinc-900">{c.authorName}</b> ·{" "}
-                          {c.role === "team" ? "Team approver" : c.role === "comment" ? "Comment" : "Outside reviewer"}
-                          {c.round !== null ? ` · round ${c.round}` : ""}
-                        </span>
-                        <span className="block whitespace-pre-line text-zinc-800">{c.text}</span>
-                      </span>
-                    </li>
-                  );
-                })}
-              </ol>
-            ) : loadingOutside ? null : (
-              <p className="text-[12.5px] text-zinc-500">{selected ? "No comments on this file yet." : "No files yet."}</p>
-            )}
-            {/* The team's notes show at once; the outside reviewer's pins once their rounds load. */}
-            {loadingOutside ? (
-              <div className="mt-2 space-y-2" aria-hidden data-review-comments-loading="">
-                <span className="skeleton block h-4 w-3/4 rounded" />
-                <span className="skeleton block h-4 w-1/2 rounded" />
-              </div>
-            ) : null}
-            {(outsideStep || task.externalReview?.latest) && !outsideAnswered && outsideName ? (
-              <p className="mt-2 text-xs text-zinc-500">{outsideName}’s pins will show here in yellow after the review.</p>
-            ) : null}
-            {selected && perms.canComment ? <FileCommentBox task={task} memberId={memberId} file={selected} /> : null}
-          </section>
-
-          {/* Every round, newest first. */}
-          <section className="mt-3.5" aria-labelledby="review-rounds">
-            <h3 id="review-rounds" className="mb-2 text-[13px] font-semibold text-zinc-900">
-              Rounds
-            </h3>
+          </Disclosure>
+        ) : null}
+        {merged.length || loadingOutside ? (
+          <Disclosure label="History" count={merged.length} countWord={merged.length === 1 ? "round" : "rounds"} dataKey="history">
             {merged.length ? (
               <ul className="space-y-1.5" data-review-rounds="">
                 {merged.map((r) => (
                   <RoundRow key={r.key} round={r} nameOf={nameOf} />
                 ))}
               </ul>
-            ) : loadingOutside ? (
-              <span className="skeleton block h-9 w-full rounded-lg" aria-hidden />
             ) : (
-              <p className="text-[12.5px] text-zinc-500">Nothing sent yet.</p>
+              <span className="skeleton block h-9 w-full rounded-lg" aria-hidden />
             )}
-            {rounds === null ? <p className="mt-1 text-xs text-zinc-500" role="alert">Couldn’t load the outside reviewer’s rounds.</p> : null}
-          </section>
-        </div>
+          </Disclosure>
+        ) : null}
+        {rounds === null ? (
+          <p className="text-xs text-zinc-500" role="alert">
+            Couldn’t load the outside reviewer’s rounds.
+          </p>
+        ) : null}
       </div>
+
+      {sendingOutside ? <SendReviewDialog task={task} onClose={() => setSendingOutside(false)} /> : null}
     </div>
   );
 }
 
-function teamCardState(step: TrackStep): string {
-  if (step.state === "current") return step.dueOn ? `due ${formatDueDate(step.dueOn)}` : "waiting";
-  if (step.state === "done") return "approved";
-  if (step.state === "changes") return "asked for changes";
-  if (step.state === "rejected") return "rejected";
-  return "not sent yet";
-}
+const TONE_EDGE: Record<NextStep["tone"], string> = {
+  blue: "border-l-accent-500",
+  amber: "border-l-amber-500",
+  green: "border-l-green-500",
+  red: "border-l-red-500",
+  grey: "border-l-zinc-300",
+};
 
-function outsideCardState(step: TrackStep | null, viewerDecidesFirst: boolean): string {
-  if (!step) return "";
-  if (step.state === "locked") return viewerDecidesFirst ? "gets it after you" : "gets it after the team";
-  if (step.state === "current") return step.sentAt ? "reviewing now" : "ready to send";
-  if (step.state === "done") return "approved";
-  if (step.state === "changes") return "asked for changes";
-  return "not sent yet";
-}
-
-function outsideLine(step: TrackStep | null, name: string, fileCount: number, viewerDecidesFirst: boolean) {
-  if (!step) return null;
-  const due = step.dueOn ? <> · due {weekdayDate(step.dueOn)}</> : null;
-  if (step.state === "locked") {
-    return (
-      <>
-        {name} gets the email link once {viewerDecidesFirst ? "you approve" : "the team approves"} {fileCountWords(Math.max(1, fileCount))}.{due}
-      </>
-    );
-  }
-  if (step.state === "current" && step.sentAt) {
-    return (
-      <>
-        Reviewing now · sent <LocalDay iso={step.sentAt} />
-        {due}
-      </>
-    );
-  }
-  if (step.state === "done" && step.decidedAt) {
-    return (
-      <>
-        Approved <LocalDay iso={step.decidedAt} />
-      </>
-    );
-  }
-  if (step.state === "changes" && step.decidedAt) {
-    return (
-      <>
-        Asked for changes <LocalDay iso={step.decidedAt} /> · the next round goes back to them
-      </>
-    );
-  }
+function StatusLine({
+  step,
+  track,
+  teamStep,
+  outsideStep,
+  teamName,
+  outsideName,
+  nameOf,
+  onAction,
+}: {
+  step: NextStep;
+  track: ApprovalTrack | null;
+  teamStep: TrackStep | null;
+  outsideStep: TrackStep | null;
+  teamName: string;
+  outsideName: string;
+  nameOf: (id: string) => string;
+  onAction: () => void;
+}) {
+  // The step the line is about, for "sent … by …" and "due …".
+  const about = step.role === "outside" ? outsideStep : step.role === "team" ? teamStep : (teamStep ?? outsideStep);
+  const tagRole: "team" | "outside" | null = step.role === "outside" ? "outside" : step.role === "team" ? "team" : null;
+  const tagName = tagRole === "outside" ? outsideName : tagRole === "team" ? teamName : "";
+  const ActionIcon = step.action?.kind === "review" ? Check : step.action?.label.startsWith("Upload") ? Upload : Send;
+  const amber = step.role === "outside";
   return (
-    <>
-      {step.status}
-      {due}
-    </>
+    <section
+      aria-label="What happens next"
+      className={`rounded-[10px] border border-l-4 border-zinc-200 bg-white px-3.5 py-3 ${TONE_EDGE[step.tone]}`}
+      data-review-status={step.role}
+      data-review-status-tone={step.tone}
+    >
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+        <div className="min-w-0 flex-1 basis-60">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {tagRole ? <RoleTag role={tagRole} small suffix={tagName && tagName !== "Team" ? ` · ${tagName}` : undefined} /> : null}
+            {track?.round ? (
+              <span className="rounded bg-zinc-100 px-1.5 text-[10px] leading-4 font-semibold tracking-[0.04em] text-zinc-600 uppercase" data-review-round-chip="">
+                Round {track.round}
+              </span>
+            ) : null}
+          </div>
+          <p className="mt-1 text-sm leading-5 font-medium text-zinc-900" data-review-next="">
+            {step.text}
+          </p>
+          {about && (about.sentAt || about.dueOn) && step.role !== "done" ? (
+            <p className="mt-0.5 text-xs text-zinc-500" data-review-status-detail="">
+              {about.sentAt ? (
+                <>
+                  Sent <LocalDay iso={about.sentAt} />
+                  {about.sentBy ? ` by ${nameOf(about.sentBy)}` : ""}
+                </>
+              ) : null}
+              {about.sentAt && about.dueOn && (about.state === "current" || about.state === "locked") ? " · " : null}
+              {about.dueOn && (about.state === "current" || about.state === "locked") ? `due ${formatDueDate(about.dueOn)}` : null}
+            </p>
+          ) : null}
+        </div>
+        {step.action ? (
+          <button
+            type="button"
+            onClick={onAction}
+            className={`btn-primary h-8 shrink-0 px-3 text-xs ${amber ? "bg-amber-600 hover:bg-amber-700" : ""}`}
+            data-review-action={step.action.kind}
+          >
+            <ActionIcon className="size-3.5" aria-hidden />
+            {step.action.label}
+          </button>
+        ) : null}
+      </div>
+    </section>
   );
 }
 
-function TeamSummary({
-  step,
-  profilesById,
-  nameOf,
+function CommentRow({
+  comment: c,
+  domId,
+  pinned,
+  active,
+  onSelect,
 }: {
-  step: TrackStep;
-  profilesById: Map<string, Profile>;
-  nameOf: (id: string) => string;
+  comment: FileComment;
+  domId: string;
+  pinned: boolean;
+  active: boolean;
+  onSelect: () => void;
+}) {
+  const badge = (
+    <span
+      aria-hidden
+      className={`inline-flex size-[22px] shrink-0 items-center justify-center rounded-[99px_99px_99px_2px] border-2 border-white text-[11px] font-bold text-white shadow-sm transition-transform ${
+        c.role === "team" ? "bg-accent-500" : c.role === "comment" ? "bg-zinc-500" : active ? "bg-amber-700" : "bg-amber-500"
+      } ${active ? "scale-110" : ""}`}
+    >
+      {c.number}
+    </span>
+  );
+  const body = (
+    <span className="min-w-0">
+      <span className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-zinc-500">
+        <b className="font-semibold text-zinc-900">{c.authorName}</b>
+        {c.role === "comment" ? (
+          <span>· Comment</span>
+        ) : (
+          <RoleTag role={c.role} small />
+        )}
+        {c.round !== null ? <span>· round {c.round}</span> : null}
+      </span>
+      <span className="mt-0.5 block whitespace-pre-line text-zinc-800">{c.text}</span>
+    </span>
+  );
+  const row = `flex w-full gap-2.5 rounded-lg px-2 py-1.5 text-left text-[12.5px] leading-[18px] transition-colors`;
+  return (
+    <li id={domId} data-review-comment={c.role} data-active={active ? "" : undefined} className="scroll-mt-4">
+      {pinned ? (
+        <button
+          type="button"
+          onClick={onSelect}
+          aria-pressed={active}
+          aria-label={`Comment ${c.number} by ${c.authorName}: ${c.text}. ${active ? "Shown on the file." : "Show it on the file."}`}
+          className={`${row} ${active ? "bg-amber-50 ring-1 ring-amber-300" : "hover:bg-zinc-50"} focus-visible:outline-2 focus-visible:outline-accent-500`}
+        >
+          {badge}
+          {body}
+        </button>
+      ) : (
+        <div className={row}>
+          {badge}
+          {body}
+        </div>
+      )}
+    </li>
+  );
+}
+
+function Disclosure({
+  label,
+  count,
+  countWord,
+  dataKey,
+  children,
+}: {
+  label: string;
+  count: number;
+  countWord?: string;
+  dataKey: string;
+  children: ReactNode;
 }) {
   return (
-    <div className="mt-2">
-      {step.personIds.length ? (
-        <div className="flex flex-wrap gap-x-4 gap-y-1.5 text-[13px] font-medium text-zinc-800">
-          {step.personIds.map((id) => (
-            <span key={id} className="inline-flex items-center gap-1.5">
-              <Avatar name={nameOf(id)} src={profilesById.get(id)?.avatar_url} profileId={id} />
-              {nameOf(id)}
-            </span>
-          ))}
-        </div>
-      ) : null}
-      <p className="mt-1.5 text-[13px] text-zinc-600">
-        {step.status}
-        {step.state === "current" && step.dueOn ? ` · due ${formatDueDate(step.dueOn)}` : ""}
-      </p>
-    </div>
+    <details className="group rounded-[10px] border border-zinc-200" data-review-disclosure={dataKey}>
+      <summary className="flex cursor-pointer list-none items-center gap-1.5 rounded-[10px] px-3 py-2 text-[13px] font-medium text-zinc-700 select-none hover:bg-zinc-50 focus-visible:outline-2 focus-visible:outline-accent-500 [&::-webkit-details-marker]:hidden">
+        <ChevronDown className="size-3.5 -rotate-90 text-zinc-400 transition-transform group-open:rotate-0" aria-hidden />
+        {label}
+        <span className="font-normal text-zinc-500">
+          · {count}
+          {countWord ? ` ${countWord}` : ""}
+        </span>
+      </summary>
+      <div className="px-3 pt-1 pb-3">{children}</div>
+    </details>
   );
 }
 
@@ -454,12 +686,14 @@ function MiniChip({ role, name, chip }: { role: "team" | "outside"; name: string
 
 function StripFile({
   file,
+  label,
   selected,
   onSelect,
   team,
   outside,
 }: {
   file: ReviewTabFile;
+  label: { label: string; stored: string | null };
   selected: boolean;
   onSelect: () => void;
   team: { name: string; chip: FileChip } | null;
@@ -474,7 +708,7 @@ function StripFile({
         type="button"
         onClick={onSelect}
         aria-current={selected ? "true" : undefined}
-        aria-label={`${file.name}${selected ? " (shown)" : ""}`}
+        aria-label={`${label.label}${selected ? " (shown)" : ""}`}
         className="block w-full overflow-hidden rounded-md border border-zinc-200 bg-white text-left hover:border-zinc-300"
       >
         <span className="flex h-[62px] items-center justify-center bg-zinc-50 text-zinc-400">
@@ -488,8 +722,8 @@ function StripFile({
             </span>
           )}
         </span>
-        <span className="block truncate px-2 py-1.5 text-xs font-medium text-zinc-800" title={file.name}>
-          {file.name}
+        <span className="block truncate px-2 py-1.5 text-xs font-medium text-zinc-800" title={label.stored ?? label.label}>
+          {label.label}
         </span>
       </button>
       {team || outside ? (
@@ -502,33 +736,27 @@ function StripFile({
   );
 }
 
-const ROUND_CHIP: Record<MergedRound["tone"], string> = {
-  blue: "bg-accent-500 text-white",
-  amber: "bg-amber-100 text-amber-800",
-  green: "bg-green-100 text-green-700",
-  red: "bg-red-100 text-red-700",
-  grey: "bg-zinc-100 text-zinc-600",
-};
-
+// A past or current round in the history list: its outcome in plain text (the status line above says what
+// happens next; this is the record).
 function RoundRow({ round, nameOf }: { round: MergedRound; nameOf: (id: string) => string }) {
-  const chip = round.open && round.role === "outside" ? "bg-amber-500 text-white" : ROUND_CHIP[round.tone];
-  const tint = round.open ? (round.role === "team" ? "border-[#c0d1f1] bg-[#f6f8fd]" : "border-amber-200 bg-amber-50/60") : "border-zinc-200";
   return (
-    <li className={`flex flex-wrap items-center gap-x-2 gap-y-1 rounded-lg border px-2.5 py-2 text-[12.5px] ${tint}`} data-review-round={round.role}>
+    <li className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-lg px-2.5 py-1.5 text-[12.5px] odd:bg-zinc-50" data-review-round={round.role}>
       <b className="font-semibold text-zinc-900">Round {round.number}</b>
       <RoleTag role={round.role} small />
       <span className="min-w-0 text-zinc-500">
         sent <LocalDay iso={round.sentAt} />
         {round.sentBy ? ` by ${nameOf(round.sentBy)}` : ""} · {round.fileCount} {round.fileCount === 1 ? "file" : "files"}
       </span>
-      <span className={`ml-auto rounded-full px-2 py-0.5 text-xs font-medium whitespace-nowrap ${chip}`}>{round.status}</span>
+      <span className="ml-auto text-xs whitespace-nowrap text-zinc-600" data-review-round-outcome={round.tone}>
+        {round.status}
+      </span>
     </li>
   );
 }
 
-// A comment on the shown file: an ordinary task comment that starts with the file's name. It shows in the
-// task's comments at once (a pending row), like the comment box's. Talk dictates into it.
-function FileCommentBox({ task, memberId, file }: { task: TaskDetail; memberId: string; file: ReviewTabFile }) {
+// A comment on the shown file: an ordinary task comment that starts with the file's stored name. It shows
+// in the task's comments at once (a pending row), like the comment box's. Talk dictates into it.
+function FileCommentBox({ task, memberId, file, label }: { task: TaskDetail; memberId: string; file: ReviewTabFile; label: string }) {
   const id = useId();
   const [, run] = useServerAction();
   const [draft, setDraftState] = useState("");
@@ -588,7 +816,7 @@ function FileCommentBox({ task, memberId, file }: { task: TaskDetail; memberId: 
   return (
     <div className="mt-3" data-review-comment-box="">
       <label htmlFor={id} className="sr-only">
-        Comment on {file.name}
+        Comment on {label}
       </label>
       <div className="flex items-start gap-2 rounded-lg border border-zinc-200 bg-white px-3 py-2 focus-within:border-accent-500/60 focus-within:shadow-[0_0_0_3px_var(--focus-ring)]">
         <textarea
@@ -606,10 +834,10 @@ function FileCommentBox({ task, memberId, file }: { task: TaskDetail; memberId: 
               submit();
             }
           }}
-          placeholder="Comment on this file"
+          placeholder="Add a comment on this file"
           className="field-sizing-content max-h-40 min-h-6 flex-1 resize-none border-0 bg-transparent p-0 text-[13px] text-zinc-900 shadow-none outline-none placeholder:text-zinc-500 focus-visible:shadow-none"
         />
-        <TalkButton dictation={talk} label={`Dictate a comment on ${file.name}`} />
+        <TalkButton dictation={talk} label={`Dictate a comment on ${label}`} />
         {draft.trim() ? (
           <button type="button" onClick={submit} disabled={talk.listening} aria-label="Post the comment" data-tooltip="Comment (Enter)" className="btn-icon size-6 text-accent-600">
             <Send className="size-3.5" aria-hidden />
@@ -620,4 +848,3 @@ function FileCommentBox({ task, memberId, file }: { task: TaskDetail; memberId: 
     </div>
   );
 }
-

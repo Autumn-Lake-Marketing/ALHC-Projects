@@ -23,7 +23,9 @@ export type ViewerPin = {
   body: string;
 };
 export type PinPlace = { page?: number | null; x?: number | null; y?: number | null; time?: number | null };
-export type ViewerFile = { id: string; name: string; contentType: string | null; src: string; downloadHref: string };
+// `label`: the name to show and read out when the stored name isn't a person's (batch 46: a storage hash);
+// `name` still decides the kind of file.
+export type ViewerFile = { id: string; name: string; label?: string; contentType: string | null; src: string; downloadHref: string };
 
 const PIN =
   "absolute z-10 flex size-6 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border-2 border-white text-xs font-semibold text-white shadow-md focus-visible:outline-2 focus-visible:outline-accent-500";
@@ -61,7 +63,7 @@ export function ReviewViewer({
   return (
     <div className="flex flex-col items-center gap-3 rounded-lg border border-dashed border-zinc-300 bg-white px-6 py-12 text-center">
       <FileQuestion className="size-8 text-zinc-400" aria-hidden />
-      <p className="text-sm text-zinc-700">{file.name} can’t be shown here.</p>
+      <p className="text-sm text-zinc-700">{file.label ?? file.name} can’t be shown here.</p>
       <a href={file.downloadHref} className="btn-secondary h-8 px-3">
         <Download className="size-4" aria-hidden />
         Download
@@ -94,6 +96,8 @@ function PinMarkers({ pins, activePin, onSelectPin }: Pick<ViewProps, "pins" | "
             aria-label={`Comment ${p.number}: ${p.body || "(no text yet)"}`}
             data-tooltip={p.body || undefined}
             data-pin-key={p.key}
+            data-active={activePin === p.key ? "" : undefined}
+            aria-pressed={onSelectPin ? activePin === p.key : undefined}
             className={pinClass(activePin === p.key)}
             style={{ left: `${(p.x ?? 0) * 100}%`, top: `${(p.y ?? 0) * 100}%` }}
           >
@@ -112,7 +116,7 @@ function ImageView({ file, pins, activePin, onPick, onSelectPin }: ViewProps) {
         onClick={onPick ? (e) => onPick(placeOf(e)) : undefined}
       >
         {/* eslint-disable-next-line @next/next/no-img-element -- a short-lived signed link to the private bucket; next/image can't optimise it */}
-        <img src={file.src} alt={file.name} className="block h-auto max-h-[80vh] w-auto max-w-full select-none" draggable={false} />
+        <img src={file.src} alt={file.label ?? file.name} className="block h-auto max-h-[80vh] w-auto max-w-full select-none" draggable={false} />
         <PinMarkers pins={pins} activePin={activePin} onSelectPin={onSelectPin} />
       </div>
     </div>
@@ -269,7 +273,7 @@ function VideoView({ file, pins, activePin, onPick, onSelectPin }: ViewProps) {
         onTimeUpdate={(e) => setNow(e.currentTarget.currentTime)}
         className="max-h-[70vh] w-full rounded-lg bg-black"
       >
-        <a href={file.downloadHref}>Download {file.name}</a>
+        <a href={file.downloadHref}>Download {file.label ?? file.name}</a>
       </video>
       <div className="flex flex-wrap items-center gap-3">
         {/* Oct 27 notes (batch 5): a timeline under the player — light time-scale ticks, a tick and a

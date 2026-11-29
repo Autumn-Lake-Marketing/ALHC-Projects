@@ -702,7 +702,7 @@ function PaneBody({
       {track && !threeColumns ? <ApprovalTrackCard track={track} profiles={profiles} onStep={goToStep} extras={extras} /> : null}
       {tabBar}
       <div id={`${tabIds}-panel`} role="tabpanel" aria-labelledby={`${tabIds}-${tab}`} data-card-panel={tab}>
-        {tab === "task" ? taskTab : tab === "files" ? filesTab : <TaskReviewTab task={task} profiles={profiles} memberId={memberId} />}
+        {tab === "task" ? taskTab : tab === "files" ? filesTab : <TaskReviewTab task={task} profiles={profiles} memberId={memberId} onGoToStep={goToStep} />}
       </div>
       {tab !== "task" && !threeColumns ? <div className="mt-8 border-t border-zinc-100 pt-2">{activity}</div> : null}
     </>
