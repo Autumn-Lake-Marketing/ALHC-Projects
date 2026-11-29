@@ -11,7 +11,7 @@
 
 import type { ApprovalRound, TaskApproval, TaskAttachment, TaskComment } from "./api/task-pane/model";
 import type { ReviewPin, TaskReviewRound } from "./review-checks";
-import type { TrackState } from "./approval-track";
+import type { ApprovalTrack, TrackState } from "./approval-track";
 import { parseDecisionNote } from "./approval-feedback";
 
 export type ReviewTabFile = {
@@ -173,7 +173,7 @@ export function fileComments(
     const reviewer = round.recipientName?.trim() || round.recipientEmail;
     for (const pin of round.pins.filter((p) => p.assetId === asset.id)) {
       outside.push({
-        key: `outside:${round.id}:${pin.number}`,
+        key: outsidePinKey(round.id, pin.number),
         role: "outside",
         number: pin.number,
         authorId: null,
@@ -300,4 +300,237 @@ export function mergeReviewRounds(
 export function stepFile(index: number, count: number, delta: 1 | -1): number {
   if (count <= 0) return 0;
   return (index + delta + count) % count;
+}
+
+// --- Nov 29 batch 46: the Review tab cleanup (docs/design/review-tab/) --------------------------------------
+// Avi: the status was said three times (a reviewer card, the rounds list, a pill), the comment box sat in the
+// middle, and the reviewer's comments were buried under the image. Now: one status line that says what
+// happens next and who acts (with one main button), the feedback first next to a smaller preview, and the
+// files and rounds as collapsed history below.
+
+// A stored name made only of a hash ("10dd4d1d892e0cdb4f….png", a bare uuid) or with the storage's
+// "<uuid>-" prefix still on it. The real name is shown instead: what follows the prefix, else a plain
+// label by kind ("Image 1 · PNG") with the stored name kept for the tooltip.
+const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
+const STORAGE_PREFIX = new RegExp(`^${UUID}-(.+)$`, "i");
+const HASH_BASE = new RegExp(`^(?:${UUID}|[0-9a-f]{12,}|[0-9a-f-]{24,})$`, "i");
+
+export type ReviewFileLabel = {
+  // What the tab shows.
+  label: string;
+  // The name as stored, when it differs from the label (a tooltip / screen-reader hint); else null.
+  stored: string | null;
+};
+
+function kindWord(name: string, contentType: string | null): string {
+  const type = (contentType ?? "").toLowerCase();
+  const ext = name.match(/\.([A-Za-z0-9]{1,6})$/)?.[1]?.toLowerCase() ?? "";
+  if (type.startsWith("image/") || ["png", "jpg", "jpeg", "gif", "webp", "heic", "svg"].includes(ext)) return "Image";
+  if (type.startsWith("video/") || ["mp4", "mov", "webm", "m4v"].includes(ext)) return "Video";
+  if (type === "application/pdf" || ext === "pdf") return "PDF";
+  return "File";
+}
+
+export function reviewFileLabel(name: string, index: number, contentType: string | null = null): ReviewFileLabel {
+  const trimmed = name.trim();
+  const prefixed = trimmed.match(STORAGE_PREFIX);
+  const candidate = prefixed ? prefixed[1] : trimmed;
+  const ext = candidate.match(/\.([A-Za-z0-9]{1,6})$/)?.[1] ?? "";
+  const base = ext ? candidate.slice(0, -(ext.length + 1)) : candidate;
+  if (base && !HASH_BASE.test(base)) {
+    return { label: candidate, stored: candidate === trimmed ? null : trimmed };
+  }
+  const word = kindWord(candidate, contentType);
+  const suffix = ext && word !== "PDF" ? ` · ${ext.toUpperCase()}` : "";
+  return { label: `${word} ${index + 1}${suffix}`, stored: trimmed || null };
+}
+
+// The reviewer feedback first (the newest round's on top, each round in its own order), then the
+// teammates' comments posted from the tab (oldest first, like a thread). Numbers stay as they were, so a
+// pin's number always matches its comment.
+export function feedbackFirst<T extends Pick<FileComment, "role" | "round">>(comments: readonly T[]): T[] {
+  const feedback = comments
+    .map((c, i) => ({ c, i }))
+    .filter(({ c }) => c.role !== "comment")
+    .sort((a, b) => (b.c.round ?? 0) - (a.c.round ?? 0) || a.i - b.i)
+    .map(({ c }) => c);
+  return [...feedback, ...comments.filter((c) => c.role === "comment")];
+}
+
+// The one status line at the top of the tab: what happens next, who acts, and the one main action.
+export type NextStepAction =
+  // The viewer decides now: their per-file review is right below.
+  | { kind: "review"; label: string }
+  // The outside review goes out from here (the Send review check screen, which also uploads files).
+  | { kind: "send_outside"; label: string }
+  // The team round goes out (again) from the Team approver block on the Task tab (Ready for approval,
+  // which also uploads files).
+  | { kind: "team_send"; label: string }
+  // Something only a block on the Task tab does (mark the feedback read, finish the setup, retry the
+  // outside reviewer's email).
+  | { kind: "open_block"; role: "team" | "outside"; label: string };
+
+export type NextStep = {
+  // Whose step the line is about: the team (blue), the outside reviewer (amber), the work (the assignee),
+  // or done.
+  role: "team" | "outside" | "work" | "done";
+  tone: "blue" | "amber" | "green" | "red" | "grey";
+  // "Tester asked for changes. Upload a new version and send round 2."
+  text: string;
+  action: NextStepAction | null;
+};
+
+export type NextStepFacts = {
+  // The viewer has an open decision on the latest team round.
+  myDecision: boolean;
+  // The viewer may send the outside review now (reviewSendGate).
+  canSendOutside: boolean;
+  // The viewer may act on the approval (an Editor, or the assignee while Commenter+: canActOnApproval).
+  canActOnApproval: boolean;
+  // The team round's changes / rejection is waiting to be marked read.
+  paused: boolean;
+  // First names of the approvers who asked for changes / rejected on the latest team round.
+  teamDeciders: string[];
+  // First name of the task's assignee, or null.
+  assigneeName: string | null;
+  // Files in the round shown (for "review 2 files").
+  fileCount: number;
+};
+
+function andNames(names: string[]): string {
+  if (names.length <= 1) return names[0] ?? "";
+  return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+}
+
+function filesWord(n: number): string {
+  return n <= 0 ? "the files" : n === 1 ? "the file" : `${n} files`;
+}
+
+// Mirrors the step track (approvalTrack): reads its states, never decides anything the database decides.
+export function reviewNextStep(
+  track: Pick<ApprovalTrack, "kind" | "order" | "round" | "steps">,
+  facts: NextStepFacts,
+): NextStep {
+  const step = (role: string) => track.steps.find((s) => s.role === role) ?? null;
+  const team = step("team");
+  const outside = step("outside");
+  const done = step("done");
+  const nextRound = (track.round ?? 0) + 1;
+  const outsideFirst = outside?.outside ? (outside.outside.name?.trim().split(/\s+/)[0] || outside.outside.email.split("@")[0]) : "The outside reviewer";
+  const assignee = facts.assigneeName ?? "The assignee";
+
+  if (done?.state === "done") {
+    return {
+      role: "done",
+      tone: "green",
+      text: done.status === "Completed" ? "Done. The task is complete." : `Approved${outside ? " by everyone" : ""}. Nothing left to review.`,
+      action: null,
+    };
+  }
+
+  // Someone asked for changes: the work goes back to the assignee for a new version.
+  if (outside?.state === "changes") {
+    const act = track.kind === "outside" ? facts.canSendOutside : facts.canActOnApproval;
+    return {
+      role: "outside",
+      tone: "amber",
+      text: act
+        ? `${outsideFirst} asked for changes. Upload a new version and send round ${nextRound}.`
+        : `${outsideFirst} asked for changes. ${assignee} uploads a new version next.`,
+      action: act
+        ? track.kind === "outside"
+          ? { kind: "send_outside", label: "Upload new version" }
+          : { kind: "team_send", label: "Upload new version" }
+        : null,
+    };
+  }
+  if (team && (team.state === "changes" || team.state === "rejected")) {
+    const who = facts.teamDeciders.length ? andNames(facts.teamDeciders) : "The team";
+    const verb = team.state === "rejected" ? "rejected this round" : "asked for changes";
+    if (facts.canActOnApproval && facts.paused) {
+      return { role: "team", tone: team.state === "rejected" ? "red" : "blue", text: `${who} ${verb}. Read the feedback, then upload a new version.`, action: { kind: "open_block", role: "team", label: "Mark feedback read" } };
+    }
+    return {
+      role: "team",
+      tone: team.state === "rejected" ? "red" : "blue",
+      text: facts.canActOnApproval ? `${who} ${verb}. Upload a new version and send round ${nextRound}.` : `${who} ${verb}. ${assignee} uploads a new version next.`,
+      action: facts.canActOnApproval ? { kind: "team_send", label: "Upload new version" } : null,
+    };
+  }
+
+  // The viewer's turn.
+  if (facts.myDecision) {
+    return { role: "team", tone: "blue", text: `Your turn: review ${filesWord(facts.fileCount)} and approve or ask for changes.`, action: { kind: "review", label: "Review the files" } };
+  }
+
+  const outsideWaiting = outside?.state === "current" && Boolean(outside.sentAt);
+  if (team?.state === "current") {
+    const teamText = team.status.replace(/^Waiting on /, "");
+    if (track.order === "parallel" && outsideWaiting) {
+      return { role: "team", tone: "blue", text: `Waiting on ${teamText} and ${outsideFirst} to review.`, action: null };
+    }
+    const after = outside?.state === "locked" ? ` ${outsideFirst} gets it after that.` : "";
+    return { role: "team", tone: "blue", text: team.status.startsWith("Waiting on ") ? `Waiting on ${teamText} to approve.${after}` : `${team.status}.${after}`, action: null };
+  }
+  if (outsideWaiting && outside?.status === "The email didn’t go out") {
+    return {
+      role: "outside",
+      tone: "red",
+      text: `The email to ${outsideFirst} didn’t go out.${facts.canSendOutside ? " Retry it, or copy the review link." : ""}`,
+      action: facts.canSendOutside ? { kind: "open_block", role: "outside", label: "Retry email" } : null,
+    };
+  }
+  if (outsideWaiting) {
+    return { role: "outside", tone: "amber", text: `Waiting on ${outsideFirst} to review.`, action: null };
+  }
+  if (outside?.state === "current") {
+    return facts.canSendOutside
+      ? { role: "outside", tone: "amber", text: `${team?.state === "done" ? "The team approved. " : ""}Send it to ${outsideFirst} to review.`, action: { kind: "send_outside", label: `Send to ${outsideFirst}` } }
+      : { role: "outside", tone: "amber", text: `${team?.state === "done" ? "The team approved. " : ""}It goes to ${outsideFirst} next.`, action: null };
+  }
+  if (team && team.state === "waiting") {
+    if (!team.personIds.length) {
+      return {
+        role: "team",
+        tone: "grey",
+        text: "Nobody approves this yet. Choose the approvers to finish the setup.",
+        action: facts.canActOnApproval ? { kind: "open_block", role: "team", label: "Finish setup" } : null,
+      };
+    }
+    return {
+      role: "work",
+      tone: "grey",
+      text: facts.canActOnApproval ? "Not sent for approval yet." : `Not sent for approval yet. ${assignee} sends it when it’s ready.`,
+      action: facts.canActOnApproval ? { kind: "team_send", label: track.round ? `Send round ${nextRound}` : "Send for approval" } : null,
+    };
+  }
+  if (track.kind === "outside" && outside?.state === "waiting") {
+    return {
+      role: "outside",
+      tone: "grey",
+      text: `${outside.status}.`,
+      action: facts.canSendOutside ? { kind: "send_outside", label: `Send round ${nextRound}` } : null,
+    };
+  }
+  return { role: "work", tone: "grey", text: "Nothing to review right now.", action: null };
+}
+
+// --- Pins and their comments light up together ----------------------------------------------------------
+// One key for an outside reviewer's pin on the file and for its comment in the list (fileComments), so
+// clicking either finds the other.
+export function outsidePinKey(roundId: string, pinNumber: number): string {
+  return `outside:${roundId}:${pinNumber}`;
+}
+
+export type ReviewHighlight = { key: string; from: "pin" | "comment" } | null;
+
+// Clicking a pin or a comment highlights the pair; clicking the highlighted one again lets go (so does Esc).
+export function toggleHighlight(current: ReviewHighlight, key: string, from: "pin" | "comment"): ReviewHighlight {
+  return current?.key === key ? null : { key, from };
+}
+
+// The comments that have a pin on the shown file (only those are clickable to show their pin).
+export function pinnedCommentKeys(comments: readonly Pick<FileComment, "key">[], pinKeys: readonly string[]): Set<string> {
+  const pins = new Set(pinKeys);
+  return new Set(comments.filter((c) => pins.has(c.key)).map((c) => c.key));
 }

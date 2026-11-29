@@ -1,5 +1,6 @@
 // Nov 24 batch 45: the task card's Review tab (task-review-tab.tsx), rendered on the server: the strip's
-// per-reviewer chips, the viewer's card, the comments on the file, and the merged rounds.
+// per-reviewer chips, the viewer's card, the comments on the file, and the merged rounds (batch 46: the
+// status is one line at the top; the files and rounds are collapsed history).
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ReactNode } from "react";
@@ -174,25 +175,23 @@ test("the approver sees the per-file review in the card, the outside reviewer wa
   assert.match(html, /data-approver-review="panel"/);
   assert.match(html, /Approve file/);
   assert.match(html, /Has feedback/);
-  // The outside reviewer gets it after the approver (sequential order).
-  assert.match(html, /gets it after you/);
-  assert.match(html, /Sarah gets the email link once you approve both files\./);
+  // Batch 46: one status line says it's the approver's turn (the outside reviewer comes after, sequential).
+  assert.match(html, /data-review-next="">Your turn: review 2 files and approve or ask for changes\./);
   // Comments on the shown file: the round 1 note by the team approver, in blue.
   assert.match(html, /data-review-comment="team"/);
   assert.match(html, /Logo crowding the footer\./);
-  assert.match(html, /Sarah’s pins will show here in yellow after the review\./);
   // Rounds, newest first: round 2 waiting on Avi (blue), round 1 changes requested by Avi.
   const r2 = html.indexOf("Waiting on Avi");
   const r1 = html.indexOf("Changes requested by Avi");
   assert.ok(r2 > 0 && r1 > r2, "round 2 above round 1");
-  assert.match(html, /Comment on this file/);
+  assert.match(html, /Add a comment on this file/);
 });
 
 test("someone else sees the team's state, not the decision controls", () => {
   const html = render(<TaskReviewTab task={task()} profiles={people} memberId="cg" />);
   assert.doesNotMatch(html, /data-approver-review="panel"/);
   assert.match(html, /Waiting on Avi/);
-  assert.match(html, /gets it after the team/);
+  assert.match(html, /Waiting on Avi to approve\. Sarah gets it after that\./);
 });
 
 test("a plain task without any review says so", () => {
