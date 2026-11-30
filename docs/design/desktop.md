@@ -213,13 +213,12 @@ window then has to keep running while hidden (it does: close hides it).
 
 ## App icon
 
-There is no ALHC logo in the repository: `apps/web/src/app/favicon.ico` is create-next-app's default (the
-Vercel triangle), so it isn't usable. The icon is the mark the app itself draws on its sign-in screens
-(`apps/web/src/components/auth-card.tsx`): a dark rounded tile (zinc-900, `#18181b`) with a white "A" in
-Geist SemiBold, at the tile's own proportions on Apple's 1024 px icon grid. `src-tauri/icons/icon.svg` is
-the source (the letter outlined, so no font is needed), and `npm run icons --workspace @alhc/desktop`
-regenerates every size (`tauri icon`; the Android and iOS sets are removed). When ALHC has a real logo,
-replace `icon.svg` (and the web app's favicon) and rerun it.
+The icon is the Asana Recreation mark: the Autumn Lake tree with a white checked box over its canopy, on an
+ink tile (`#231815`), placed on Apple's 1024 px icon grid. `src-tauri/icons/icon.svg` is the source, and
+`npm run icons --workspace @alhc/desktop` regenerates every size (`tauri icon`; the Android and iOS sets are
+removed). The web app uses the same artwork: `apps/web/src/app/icon.png` (512 px) and `apple-icon.png`
+(180 px), and `favicon.ico` (16/32/48 px) uses a simplified version that stays readable in a browser tab.
+If the icon changes, update both places.
 
 ## Security
 
