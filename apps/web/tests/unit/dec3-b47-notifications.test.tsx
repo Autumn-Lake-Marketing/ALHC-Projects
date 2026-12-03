@@ -8,6 +8,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
 import { PathnameContext, SearchParamsContext } from "next/dist/shared/lib/hooks-client-context.shared-runtime";
 import { InboxCard, describeInboxItem } from "@/components/inbox/inbox-card";
+import { inboxMenuOptions } from "@/components/inbox/inbox-mute-menu";
 import { NotificationMatrix, NotificationMutesList } from "@/components/settings/notification-settings";
 import { ShellProvider } from "@/components/shell/shell-context";
 import { ToastProvider } from "@/components/toast";
@@ -114,6 +115,14 @@ test("note 12: the menu's rows (source): task, project, type, Notification setti
   const view = fs.readFileSync(new URL("../../src/components/inbox/inbox-view.tsx", import.meta.url), "utf8");
   assert.match(view, /label: "Undo"/, "the toast offers Undo");
   assert.match(view, /muteToastText\(/);
+});
+
+test("review F14: access-request cards offer no mute and no 'Turn off this type'", () => {
+  const request = inboxItem({ kind: "rule", data: { access_request: true, access_request_id: "r1" }, project: { id: PROJECT, name: "Web" } as never });
+  assert.equal(inboxMenuOptions(request).mutable, false);
+  assert.equal(inboxMenuOptions(inboxItem({ kind: "rule", data: {} })).mutable, true);
+  const source = fs.readFileSync(new URL("../../src/components/inbox/inbox-mute-menu.tsx", import.meta.url), "utf8");
+  assert.match(source, /\{mutable \? \(\s*<>\s*<MenuItem[\s\S]{0,200}onTurnOffKind/, "the type row is behind `mutable`");
 });
 
 test("Settings: the new row; the Slack column only once Slack is linked; the mutes list", () => {
