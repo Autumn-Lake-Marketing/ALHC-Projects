@@ -209,8 +209,10 @@ export function inboxItemHref(item: InboxItem, taskHref: (taskId: string) => str
 
 // Hidden until the card is hovered or something in it has focus; part of the row on touch screens.
 // Positioned (relative, not static) there too, so the buttons stay above the card link's overlay.
+// On touch screens and narrow windows (a phone's width, < 640 px) the actions sit in the row instead of floating
+// over it, so they never cover the task's name (batch 47 screenshot at 390 px); the name wraps beside them.
 const ACTIONS =
-  "absolute right-2 z-10 flex items-center gap-0.5 rounded-md border border-zinc-200 bg-white p-0.5 opacity-0 shadow-sm group-hover:opacity-100 group-has-[:focus-visible]:opacity-100 [@media(hover:none)]:relative [@media(hover:none)]:inset-auto [@media(hover:none)]:translate-y-0 [@media(hover:none)]:border-0 [@media(hover:none)]:p-0 [@media(hover:none)]:opacity-100 [@media(hover:none)]:shadow-none";
+  "absolute right-2 z-10 flex items-center gap-0.5 rounded-md border border-zinc-200 bg-white p-0.5 opacity-0 shadow-sm group-hover:opacity-100 group-has-[:focus-visible]:opacity-100 [@media(hover:none)]:relative [@media(hover:none)]:inset-auto [@media(hover:none)]:translate-y-0 [@media(hover:none)]:border-0 [@media(hover:none)]:p-0 [@media(hover:none)]:opacity-100 [@media(hover:none)]:shadow-none max-sm:relative max-sm:inset-auto max-sm:shrink-0 max-sm:translate-y-0 max-sm:border-0 max-sm:p-0 max-sm:opacity-100 max-sm:shadow-none";
 const ACTION = "btn-icon size-6";
 
 export function InboxCard({

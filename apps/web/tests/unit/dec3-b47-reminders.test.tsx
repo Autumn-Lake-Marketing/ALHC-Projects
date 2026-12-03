@@ -9,6 +9,8 @@ import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared
 import { PathnameContext, SearchParamsContext } from "next/dist/shared/lib/hooks-client-context.shared-runtime";
 import { describeInboxItem } from "@/components/inbox/inbox-card";
 import { RemindersEditor } from "@/components/task/task-reminders";
+import { savedZoneKey } from "@/components/shell/time-zone-cookie";
+import { fitPanel } from "@/components/popover";
 import { ShellProvider } from "@/components/shell/shell-context";
 import { ToastProvider } from "@/components/toast";
 import { renderEmail } from "@/lib/email";
@@ -132,4 +134,30 @@ test("Inbox card and email say Reminder, never 'Someone notified you'", () => {
   const email = renderEmail(row);
   assert.equal(email.subject, "Reminder: “Spring flyer” · Due Thu, Dec 10 at 3:00 PM");
   assert.ok(!email.html.includes("notified you"));
+});
+
+test("review F13: the editor sends one change at a time, never a whole list it may hold stale", () => {
+  const src = fs.readFileSync(new URL("../../src/components/task/task-reminders.tsx", import.meta.url), "utf8");
+  assert.ok(src.includes("changeTaskReminders(task.id, change)"));
+  assert.ok(!src.includes("setTaskReminders"), "no whole-list saves from the editor");
+  assert.ok(!/key=\{JSON\.stringify\(saved\)\}/.test(src), "no remount that resets the custom amount");
+});
+
+test("review F12: the browser's zone is remembered per person, so a second account gets its own saved", () => {
+  assert.notEqual(savedZoneKey("a"), savedZoneKey("b"));
+  const src = fs.readFileSync(new URL("../../src/components/shell/time-zone-cookie.tsx", import.meta.url), "utf8");
+  assert.ok(src.includes("useShellMemberId()"));
+  assert.ok(!src.includes('"alhc.tz.saved"'), "no per-browser key");
+});
+
+test("screenshot: a popover whose content grows (Reminders opening) moves back into a 900 px window", () => {
+  const anchor = { top: 480, bottom: 512, left: 100, right: 300, width: 200, height: 32 };
+  // Placed below the button at 516; Reminders opened and it is now 520 px tall: its bottom (1036) is off screen.
+  const grown = { top: 516, bottom: 1036, left: 100, right: 404, width: 304, height: 520 };
+  const next = fitPanel({ top: 516, left: 100, placed: true }, grown, anchor, 1280, 900);
+  assert.ok(next, "it is moved");
+  assert.ok((next.top ?? 0) >= 8 && (next.top ?? 0) + 520 <= 892, "it is inside the window");
+  assert.equal(fitPanel({ top: 516, left: 100 }, { ...grown, bottom: 800, height: 284 }, anchor, 1280, 900), null, "fits: unchanged");
+  const src = fs.readFileSync(new URL("../../src/components/popover.tsx", import.meta.url), "utf8");
+  assert.ok(src.includes("new ResizeObserver"), "re-measured when its content changes");
 });

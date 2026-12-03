@@ -14,8 +14,10 @@ import {
   remindersProblem,
   remindersSummary,
   toggleReminder,
+  applyReminderChange,
+  isReminderChange,
 } from "../src/task-reminders";
-import { setTaskReminders } from "../src/api/tasks/mutations";
+import { changeTaskReminders, setTaskReminders } from "../src/api/tasks/mutations";
 import type { ApiContext } from "../src/api/core/context";
 
 test("timed due dates: the due time minus the offset", () => {
@@ -31,6 +33,11 @@ test("date-only due dates count back from 9:00 AM in the person's zone", () => {
   assert.equal(reminderFireAt({ dueOn: "2026-07-01", dueAt: null }, 0, "America/New_York"), "2026-07-01T13:00:00.000Z");
   assert.equal(reminderFireAt({ dueOn: "2026-12-10", dueAt: null }, 0, "Not/AZone"), "2026-12-10T09:00:00.000Z");
   assert.equal(reminderFireAt({ dueOn: null, dueAt: null }, 0, "UTC"), null);
+  // Review F11: date-only reminders stay at 9:00 local across a clock change (same vectors as zz68).
+  assert.equal(reminderFireAt({ dueOn: "2026-03-09", dueAt: null }, 1440, "America/New_York"), "2026-03-08T13:00:00.000Z");
+  assert.equal(reminderFireAt({ dueOn: "2026-03-09", dueAt: null }, 2880, "America/New_York"), "2026-03-07T14:00:00.000Z");
+  assert.equal(reminderFireAt({ dueOn: "2026-11-02", dueAt: null }, 1440, "America/New_York"), "2026-11-01T14:00:00.000Z");
+  assert.equal(reminderFireAt({ dueOn: "2026-03-09", dueAt: null }, 1500, "America/New_York"), "2026-03-08T12:00:00.000Z");
 });
 
 test("labels and the summary", () => {
@@ -115,4 +122,43 @@ test("setTaskReminders refuses bad lists before the database", async () => {
     setTaskReminders(ctx, "00000000-0000-4000-8000-000000000001", [{ offsetMinutes: 50_000, notifyFollowers: false }]),
     /whole minutes/,
   );
+});
+
+test("review F13: one change is applied to the list as it is now, so nothing added meanwhile is lost", () => {
+  // The browser saw [1 hour]; meanwhile another tab added 1 day. Adding 3 hours keeps both.
+  const now = [
+    { offsetMinutes: 60, notifyFollowers: false },
+    { offsetMinutes: 1440, notifyFollowers: false },
+  ];
+  assert.deepEqual(applyReminderChange(now, { kind: "add", offsetMinutes: 180, notifyFollowers: true }).map((r) => r.offsetMinutes), [60, 180, 1440]);
+  assert.deepEqual(applyReminderChange(now, { kind: "add", offsetMinutes: 60, notifyFollowers: true }), now, "adding twice is a no-op");
+  assert.deepEqual(applyReminderChange(now, { kind: "remove", offsetMinutes: 60 }).map((r) => r.offsetMinutes), [1440]);
+  assert.ok(applyReminderChange(now, { kind: "followers", notifyFollowers: true }).every((r) => r.notifyFollowers));
+  assert.ok(isReminderChange({ kind: "remove", offsetMinutes: 60 }));
+  assert.ok(!isReminderChange({ kind: "add", offsetMinutes: 60 }), "add needs the followers flag");
+  assert.ok(!isReminderChange({ kind: "set", list: [] }));
+});
+
+test("review F13: changeTaskReminders reads the current rows and sends them with the change", async () => {
+  let sent: unknown = null;
+  const query = {
+    select: () => query,
+    eq: () => query,
+    is: async () => ({ data: [{ id: "r1", offset_minutes: 1440, notify_followers: false }], error: null }),
+  };
+  const ctx = {
+    db: {
+      from: () => query,
+      rpc: async (_name: string, args: { reminders: unknown }) => {
+        sent = args.reminders;
+        return { data: [], error: null };
+      },
+    },
+    memo: null,
+  } as unknown as ApiContext;
+  await changeTaskReminders(ctx, "0f1e2d3c-4b5a-4968-8776-655443322110", { kind: "add", offsetMinutes: 60, notifyFollowers: false });
+  assert.deepEqual(sent, [
+    { offset_minutes: 60, notify_followers: false },
+    { offset_minutes: 1440, notify_followers: false },
+  ]);
 });

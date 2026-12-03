@@ -5,7 +5,8 @@
 --      (new) "you were made an approver" count as approval_request; approval decisions stay "approval". The old
 --      notification_settings table pins its kinds with a CHECK, so channel-aware switches live in a new table,
 --      notification_preferences (kind validated by notification_kind_known(), channel inbox | email | slack). A
---      person's old Approvals choice still applies to requests until they set the new row.
+--      person's old Approvals choice was copied once onto the new kind (both channels); after that the two are
+--      separate switches, so turning off Approval decisions never turns off Someone asks you to approve.
 --   2. Approvers hear about it when they're made an approver (task_approvers insert on an approval task with no
 --      pending round): one Inbox item kind approval_requested with data.event = 'approver_added'. Never for the
 --      person who set it up (notify_with skips the actor), imports, copies, or a repeating task's next occurrence.
@@ -141,8 +142,9 @@ $old$,
 $new$
 );
 
--- The new table first; then the older row (approval_request falls back to the old Approvals choice); then the
--- defaults. Slack is off unless someone turned it on.
+-- The new table first; then the older row; then the defaults. Slack is off unless someone turned it on.
+-- approval_request has no older row: it never reads the old Approvals switch (that row is about decisions now),
+-- so it defaults on in the Inbox unless its own row was turned off. Old Approvals choices are copied once below.
 select public.alhc_patch_function(
   'public.notification_wanted(uuid, text, text)'::regprocedure,
   $old$  select case
@@ -154,17 +156,22 @@ select public.alhc_patch_function(
     case
     when channel = 'slack' then false
     when channel = 'email' and category = 'comment' then$new$,
-  $old$(select s.email from public.notification_settings s where s.profile_id = target_profile and s.kind = category)$old$,
-  $new$(select s.email from public.notification_settings s
-          where s.profile_id = target_profile
-            and s.kind = case when category = 'approval_request' then 'approval' else category end)$new$,
-  $old$(select s.inbox from public.notification_settings s where s.profile_id = target_profile and s.kind = category)$old$,
-  $new$(select s.inbox from public.notification_settings s
-          where s.profile_id = target_profile
-            and s.kind = case when category = 'approval_request' then 'approval' else category end)$new$,
   $old$  end;$old$,
   $new$  end);$new$
 );
+
+-- One time: a choice someone made on the old Approvals row (before requests had their own kind) carries over to
+-- Someone asks you to approve, per channel. From here on the two switches are independent.
+insert into public.notification_preferences (profile_id, kind, channel, enabled)
+select s.profile_id, 'approval_request', 'inbox', s.inbox
+  from public.notification_settings s
+ where s.kind = 'approval' and s.inbox is not null
+on conflict on constraint notification_preferences_pkey do nothing;
+insert into public.notification_preferences (profile_id, kind, channel, enabled)
+select s.profile_id, 'approval_request', 'email', s.email
+  from public.notification_settings s
+ where s.kind = 'approval' and s.email is not null
+on conflict on constraint notification_preferences_pkey do nothing;
 
 select public.alhc_patch_function(
   'public.set_notification_setting(text, text, boolean)'::regprocedure,
@@ -388,7 +395,12 @@ select public.alhc_patch_function(
   if public.inbox_item_muted(new) then
     return null;
   end if;
-  perform public.queue_notification_email(new);$new$
+  perform public.queue_notification_email(new);$new$,
+  -- Access requests always reach the Inbox: turning off Automation notifications (their kind, rule) never hides
+  -- who asks to join a project (review F14).
+  $old$  if not public.notification_wanted(new.recipient_id, public.notification_category(new.kind, new.data), 'inbox') then$old$,
+  $new$  if not coalesce(new.data ? 'access_request', false)
+     and not public.notification_wanted(new.recipient_id, public.notification_category(new.kind, new.data), 'inbox') then$new$
 );
 
 -- ... the send-time check of notification emails (muted after queueing; no longer an approver) ...

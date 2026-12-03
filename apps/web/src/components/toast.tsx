@@ -32,6 +32,9 @@ export function useToastDock(): HTMLElement | null {
 
 let nextId = 1;
 
+export const TOAST_REGION_CLASS =
+  "pointer-events-none fixed bottom-4 left-4 right-4 z-[90] flex max-w-sm flex-col gap-2 sm:right-auto sm:w-full";
+
 const TOAST_CLASS: Record<ToastVariant, string> = {
   default: "pointer-events-auto flex items-start gap-3 rounded-lg bg-zinc-900 px-4 py-3 text-sm text-white shadow-lg",
   quiet:
@@ -67,9 +70,12 @@ export function ToastProvider({ children }: { children: ReactNode }) {
       <RichToastContext.Provider value={show}>
       <ToastDockContext.Provider value={dock}>
       {children}
+      {/* 16 px from both sides on a phone (w-full plus left-4 used to run past the right edge); from sm up, a
+          column of at most 24rem on the left. */}
       <div
         aria-live="polite"
-        className="pointer-events-none fixed bottom-4 left-4 z-[90] flex w-full max-w-sm flex-col gap-2"
+        data-toast-region=""
+        className={TOAST_REGION_CLASS}
       >
         {toasts.map((toast) => (
           <div

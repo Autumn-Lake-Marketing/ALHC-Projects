@@ -102,7 +102,7 @@ begin
   values ((select id from b47n_ids where name = 'plain2'), 'a3100475-0000-4000-8000-000000000003');
 end $$;
 
--- 1. Settings: the new kind defaults, the fallback to the old Approvals row, the new table, and its guard.
+-- 1. Settings: the new kind defaults, no fallback to the old Approvals row (review F9), the new table, and its guard.
 select set_config('request.jwt.claim.sub', 'a3100475-0000-4000-8000-000000000003', false) is not null as ok \gset
 do $$
 declare
@@ -116,8 +116,15 @@ begin
   assert not public.notification_wanted(me, 'completed', 'slack'), 'other Slack switches are off by default';
   set local role authenticated;
   perform public.set_notification_setting('approval', 'email', true);
+  perform public.set_notification_setting('approval', 'inbox', false);
   reset role;
-  assert public.notification_wanted(me, 'approval_request', 'email'), 'the old Approvals email choice still applies to requests';
+  -- Review F9: the Approvals row is about decisions; requests keep their own default.
+  assert not public.notification_wanted(me, 'approval_request', 'email'), 'the Approvals email switch never turns request emails on';
+  assert public.notification_wanted(me, 'approval_request', 'inbox'), 'turning off decisions in the Inbox keeps requests on';
+  assert not public.notification_wanted(me, 'approval', 'inbox'), 'decisions are off';
+  set local role authenticated;
+  perform public.set_notification_setting('approval', 'inbox', true);
+  reset role;
   set local role authenticated;
   perform public.set_notification_setting('approval_request', 'email', false);
   assert (select enabled from public.notification_preferences where kind = 'approval_request' and channel = 'email') = false,
@@ -378,6 +385,8 @@ select set_config('request.jwt.claim.sub', 'a3100475-0000-4000-8000-000000000001
 set role authenticated;
 select public.set_project_status((select id from b47n_ids where name = 'p'), 'at_risk', 'Behind') is null as ok \gset
 select (public.mute_notifications('project', null, (select id from b47n_ids where name = 'p'), 'inbox') ->> 'mute_id') is not null as ok \gset
+-- Review F14: turning off Automation notifications (the kind of access requests) never hides them either.
+do $$ begin perform public.set_notification_setting('rule', 'inbox', false); end $$;
 select set_config('request.jwt.claim.sub', 'a3100475-0000-4000-8000-000000000005', false) is not null as ok \gset
 select public.request_project_access((select id from b47n_ids where name = 'p')) = 'requested' as ok \gset
 reset role;
@@ -390,8 +399,12 @@ begin
   assert exists (select 1 from public.inbox_items where recipient_id = 'a3100475-0000-4000-8000-000000000002'
     and kind = 'status_update'), 'other members still hear';
   assert exists (select 1 from public.inbox_items where recipient_id = 'a3100475-0000-4000-8000-000000000001'
-    and data ? 'access_request'), 'an Owner who muted the project still sees who asks to join';
+    and data ? 'access_request'), 'an Owner who muted the project (and turned off Automation notifications) still sees who asks to join';
 end $$;
+select set_config('request.jwt.claim.sub', 'a3100475-0000-4000-8000-000000000001', false) is not null as ok \gset
+set role authenticated;
+do $$ begin perform public.set_notification_setting('rule', 'inbox', true); end $$;
+reset role;
 
 -- Unmute: removal is final for the row; the next one arrives again.
 select set_config('request.jwt.claim.sub', 'a3100475-0000-4000-8000-000000000003', false) is not null as ok \gset

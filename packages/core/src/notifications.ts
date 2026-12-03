@@ -85,8 +85,10 @@ export type NotificationSettingRow = { kind: string; inbox: boolean | null; emai
 export type NotificationPreferenceRow = { kind: string; channel: string; enabled: boolean };
 export type NotificationSettings = Record<NotificationKind, { inbox: boolean; email: boolean; slack: boolean }>;
 
-// The older row a kind reads when it has none of its own: requests fall back to the old Approvals choice.
-const legacyKindOf = (kind: NotificationKind): string => (kind === "approval_request" ? "approval" : kind);
+// approval_request has no older row: it never reads the old Approvals switch (that one is about decisions), so it
+// defaults on in the Inbox unless its own row was turned off (old Approvals choices were copied onto it once).
+const legacyRowOf = (kind: NotificationKind, byKind: Map<string, NotificationSettingRow>) =>
+  kind === "approval_request" ? undefined : byKind.get(kind);
 
 // Mirrors notification_wanted(): a notification_preferences row first; then the older row; then the defaults,
 // which keep what happened before Real features 2 — every Inbox kind on; comment emails are
@@ -104,7 +106,7 @@ export function resolveNotificationSettings(
     preferences.find((p) => p.kind === kind && p.channel === channel)?.enabled;
   return Object.fromEntries(
     NOTIFICATION_KINDS.map(({ key }) => {
-      const row = byKind.get(legacyKindOf(key));
+      const row = legacyRowOf(key, byKind);
       const email =
         key === "comment"
           ? emailComments

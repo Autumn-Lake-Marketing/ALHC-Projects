@@ -84,6 +84,35 @@ export function toggleReminder(list: readonly TaskReminderInput[], minutes: numb
   return next.sort((a, b) => a.offsetMinutes - b.offsetMinutes);
 }
 
+// One change to a task's reminders (review F13): the editor sends changes, not whole lists, and the server applies
+// each to the list as it is now, so a reminder added in another tab (or by a save still on its way) is never lost.
+export type ReminderChange =
+  | { kind: "add"; offsetMinutes: number; notifyFollowers: boolean }
+  | { kind: "remove"; offsetMinutes: number }
+  | { kind: "followers"; notifyFollowers: boolean };
+
+export function applyReminderChange(list: readonly TaskReminderInput[], change: ReminderChange): TaskReminderInput[] {
+  const current = list.map((r) => ({ offsetMinutes: r.offsetMinutes, notifyFollowers: r.notifyFollowers }));
+  const next =
+    change.kind === "add"
+      ? current.some((r) => r.offsetMinutes === change.offsetMinutes)
+        ? current
+        : [...current, { offsetMinutes: change.offsetMinutes, notifyFollowers: change.notifyFollowers }]
+      : change.kind === "remove"
+        ? current.filter((r) => r.offsetMinutes !== change.offsetMinutes)
+        : current.map((r) => ({ ...r, notifyFollowers: change.notifyFollowers }));
+  return next.sort((a, b) => a.offsetMinutes - b.offsetMinutes);
+}
+
+export function isReminderChange(value: unknown): value is ReminderChange {
+  if (!value || typeof value !== "object") return false;
+  const v = value as Record<string, unknown>;
+  if (v.kind === "followers") return typeof v.notifyFollowers === "boolean";
+  if (typeof v.offsetMinutes !== "number" || !Number.isInteger(v.offsetMinutes)) return false;
+  if (v.kind === "remove") return true;
+  return v.kind === "add" && typeof v.notifyFollowers === "boolean";
+}
+
 // When a reminder fires (an ISO instant), or null without a due date. Mirrors task_reminder_fire_at().
 export function reminderFireAt(
   due: { dueOn: string | null; dueAt: string | null },
@@ -96,13 +125,19 @@ export function reminderFireAt(
     return Number.isNaN(at) ? null : new Date(at - offsetMs).toISOString();
   }
   if (!due.dueOn) return null;
-  let nine: string;
+  // Date-only: count back on the local calendar and wall clock (whole days, then the rest), so "1 day before"
+  // is 9:00 AM the day before even across a clock change (review F11; task_reminder_fire_at does the same).
+  const [y, m, d] = due.dueOn.split("-").map(Number);
+  const [h, mi] = DATE_ONLY_REMINDER_TIME.split(":").map(Number);
+  if (![y, m, d].every(Number.isFinite)) return null;
+  const local = new Date(Date.UTC(y, m - 1, d - Math.floor(offsetMinutes / 1440), h, mi - (offsetMinutes % 1440)));
+  const day = local.toISOString().slice(0, 10);
+  const hhmm = local.toISOString().slice(11, 16);
   try {
-    nine = zonedInstant(due.dueOn, DATE_ONLY_REMINDER_TIME, zone);
+    return zonedInstant(day, hhmm, zone);
   } catch {
-    nine = zonedInstant(due.dueOn, DATE_ONLY_REMINDER_TIME, "UTC");
+    return zonedInstant(day, hhmm, "UTC");
   }
-  return new Date(Date.parse(nine) - offsetMs).toISOString();
 }
 
 // task_pane_rows' "reminders" (or set_task_reminders' answer) → TaskReminder[].

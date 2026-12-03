@@ -7,6 +7,12 @@ import { accessRequestOf } from "@alhc/core/access-requests";
 import { inboxMuteTargets, type MuteScope } from "@alhc/core/notification-mutes";
 import { notificationKindLabel, notificationKindOf } from "@alhc/core/notifications";
 
+// What the menu offers. Access requests always arrive (an Owner must see who asks to join), so muting or turning
+// off their type wouldn't stop them: the menu offers only Notification settings for them (review F14).
+export function inboxMenuOptions(item: InboxItem) {
+  return { targets: inboxMuteTargets(item), mutable: !accessRequestOf(item.data) };
+}
+
 // Dec 3 batch 47 (note 12): an Inbox card's "…" menu — turn off notifications for this task, this project, or
 // this type, and a way to Notification settings. Escape closes it (Popover); every row is a button.
 export function InboxMuteMenu({
@@ -20,9 +26,7 @@ export function InboxMuteMenu({
   onTurnOffKind: () => void;
   onOpenSettings: () => void;
 }) {
-  const targets = inboxMuteTargets(item);
-  // Access requests always arrive (an Owner must see who asks to join), so muting wouldn't stop them.
-  const mutable = !accessRequestOf(item.data);
+  const { targets, mutable } = inboxMenuOptions(item);
   const kindLabel = notificationKindLabel(notificationKindOf(item));
   return (
     <Popover
@@ -60,19 +64,23 @@ export function InboxMuteMenu({
               </span>
             </MenuItem>
           ) : null}
-          <MenuItem
-            onClick={() => {
-              close();
-              onTurnOffKind();
-            }}
-          >
-            <ListX className="size-3.5 shrink-0" aria-hidden />
-            <span className="min-w-0">
-              <span className="block">Turn off this type</span>
-              <span className="block truncate text-xs text-zinc-500">{kindLabel}</span>
-            </span>
-          </MenuItem>
-          <div role="separator" className="my-1 border-t border-zinc-100" />
+          {mutable ? (
+            <>
+              <MenuItem
+                onClick={() => {
+                  close();
+                  onTurnOffKind();
+                }}
+              >
+                <ListX className="size-3.5 shrink-0" aria-hidden />
+                <span className="min-w-0">
+                  <span className="block">Turn off this type</span>
+                  <span className="block truncate text-xs text-zinc-500">{kindLabel}</span>
+                </span>
+              </MenuItem>
+              <div role="separator" className="my-1 border-t border-zinc-100" />
+            </>
+          ) : null}
           <MenuItem
             onClick={() => {
               close();

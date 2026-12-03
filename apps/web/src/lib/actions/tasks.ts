@@ -13,7 +13,7 @@ import type { Recurrence } from "@alhc/core/recurrence";
 import type { RequestLabel } from "@alhc/core/request-numbers";
 import { readAction, run, runWith, SCREEN_ONLY } from "@/lib/server/action";
 import type { TaskKind } from "@alhc/core/task-kinds";
-import type { TaskReminder, TaskReminderInput } from "@alhc/core/task-reminders";
+import type { ReminderChange, TaskReminder } from "@alhc/core/task-reminders";
 import type { LastProjectCode } from "@alhc/core/task-projects";
 
 
@@ -77,12 +77,12 @@ export async function setTaskRecurrence(taskId: string, rule: Recurrence | null)
   return run((ctx) => tasksApi.setTaskRecurrence(ctx, taskId, rule));
 }
 
-// Dec 3 batch 47 (note 14): a task's whole list of reminders. The pane refetches its task after every write.
-export async function setTaskReminders(
+// Review F13: the reminder editor sends one change at a time; the server applies it to the current list.
+export async function changeTaskReminders(
   taskId: string,
-  reminders: TaskReminderInput[],
+  change: ReminderChange,
 ): Promise<ActionResult & { reminders?: TaskReminder[] }> {
-  return runWith(async (ctx) => ({ reminders: await tasksApi.setTaskReminders(ctx, taskId, reminders) }), SCREEN_ONLY);
+  return runWith(async (ctx) => ({ reminders: await tasksApi.changeTaskReminders(ctx, taskId, change) }), SCREEN_ONLY);
 }
 
 // `screenOnly` (batch 40, item 1): see updateTask.
