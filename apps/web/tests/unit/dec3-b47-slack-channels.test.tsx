@@ -38,7 +38,8 @@ test("the Slack calls: fixed host, no redirects, never the token in an error", (
     assert.ok(api.includes(`"${method}"`) || api.includes(`/${method}?`), `${method} is called`);
   }
   const tail = api.slice(api.indexOf("Dec 3 batch 47"));
-  assert.equal((tail.match(/redirect: "error"/g) ?? []).length, 2, "both new requests refuse redirects");
+  // 2 = slackPostJson + slackCall's own; S10 added slackRespond (response_url), which refuses them too.
+  assert.equal((tail.match(/redirect: "error"/g) ?? []).length, 3, "every new request refuses redirects");
   assert.ok(!/console\./.test(tail), "nothing logged");
 });
 
