@@ -1,9 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Download, Files, Paperclip } from "lucide-react";
-import { FilePreviewOverlay } from "@/components/file-preview-overlay";
+import { FilePreviewOverlay, warmFilePreview, warmPdfViewer, type PreviewFile } from "@/components/file-preview-overlay";
 import { FileTypeIcon } from "@/components/task/file-type-icon";
 import { Timestamp } from "@/components/timestamp";
 import { EmptyState } from "@/components/ui";
@@ -22,7 +22,10 @@ type FilterValue = (typeof FILTERS)[number]["value"];
 // The Files tab: one row per attachment, linked to its task. Opening and downloading go through the
 // same RLS-checked /attachments/<id> route as the task pane (60-second signed URLs). Nov 18 notes
 // (batch 44, item 7): a click on a file opens it right here (FilePreviewOverlay: images, PDFs, videos;
-// a card with Download for anything else), ← / → move through the files shown, Esc closes.
+// a card with Download for anything else), ← / → move through the files shown, Esc closes. Batch 47
+// (note 17): with PDFs listed, pdf.js and its worker load while the page is idle, and resting the pointer on
+// (or tabbing to) a file gets it ready to open (its links, thumbnail, and a PDF's first page).
+const HOVER_WARM_MS = 120;
 export function ProjectFiles({
   projectId,
   files,
@@ -39,6 +42,32 @@ export function ProjectFiles({
   const shown = filter === "all" ? files : files.filter((f) => kindOf(f) === filter);
   const previewing = previewId === null ? -1 : shown.findIndex((f) => f.id === previewId);
   const taskHref = (f: ProjectFile) => `/projects/${projectId}/list?task=${f.taskId}`;
+  const previewFile = (f: ProjectFile): PreviewFile => ({
+    id: f.id,
+    fileName: f.fileName,
+    contentType: f.contentType,
+    sizeBytes: f.sizeBytes,
+    taskId: f.taskId,
+    context: { label: f.taskTitle, href: taskHref(f) },
+  });
+
+  const hasPdf = shown.some((f) => kindOf(f) === "pdf");
+  useEffect(() => {
+    if (!hasPdf) return;
+    const idle = typeof window.requestIdleCallback === "function";
+    const handle = idle ? window.requestIdleCallback(warmPdfViewer, { timeout: 3000 }) : window.setTimeout(warmPdfViewer, 1500);
+    return () => (idle ? window.cancelIdleCallback(handle) : window.clearTimeout(handle));
+  }, [hasPdf]);
+  const hoverTimer = useRef<number | null>(null);
+  const warmSoon = (f: ProjectFile) => {
+    if (hoverTimer.current !== null) window.clearTimeout(hoverTimer.current);
+    hoverTimer.current = window.setTimeout(() => warmFilePreview(previewFile(f)), HOVER_WARM_MS);
+  };
+  const stopWarming = () => {
+    if (hoverTimer.current !== null) window.clearTimeout(hoverTimer.current);
+    hoverTimer.current = null;
+  };
+  useEffect(() => stopWarming, []);
 
   return (
     <div className="w-full px-gutter py-4">
@@ -106,6 +135,8 @@ export function ProjectFiles({
                   key={file.id}
                   className="cursor-pointer border-b border-zinc-100 hover:bg-zinc-50"
                   data-file-row={file.id}
+                  onPointerEnter={() => warmSoon(file)}
+                  onPointerLeave={stopWarming}
                   // A click anywhere on the row (but its links) previews the file in place.
                   onClick={(e) => {
                     if ((e.target as HTMLElement).closest("a, button")) return;
@@ -116,6 +147,7 @@ export function ProjectFiles({
                     <button
                       type="button"
                       onClick={() => setPreviewId(file.id)}
+                      onFocus={() => warmSoon(file)}
                       aria-label={`Preview ${file.fileName}`}
                       className="-mx-1 flex w-full min-w-0 items-center gap-2 rounded px-1 py-0.5 text-left hover:text-accent-700 focus-visible:outline-2 focus-visible:outline-accent-500"
                       data-file-open=""
@@ -158,13 +190,7 @@ export function ProjectFiles({
       )}
       {previewing >= 0 ? (
         <FilePreviewOverlay
-          files={shown.map((f) => ({
-            id: f.id,
-            fileName: f.fileName,
-            contentType: f.contentType,
-            sizeBytes: f.sizeBytes,
-            context: { label: f.taskTitle, href: taskHref(f) },
-          }))}
+          files={shown.map(previewFile)}
           index={previewing}
           onIndex={(index) => setPreviewId(shown[index]?.id ?? null)}
           onClose={() => setPreviewId(null)}

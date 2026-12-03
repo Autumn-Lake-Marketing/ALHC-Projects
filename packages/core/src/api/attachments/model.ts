@@ -11,3 +11,7 @@ export type AttachmentFileRow = {
   storage_path: string;
   size_bytes: number;
 };
+
+// Batch 47 (note 17): GET /attachments/<id>?json=1 — the signed link the route would redirect to, with when
+// it stops working (the server's clock), so the browser can reuse it (query/attachment-links.ts).
+export type SignedFileLink = { url: string; expiresAt: string };
