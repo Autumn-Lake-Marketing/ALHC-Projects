@@ -54,6 +54,8 @@ export function SettingsPanel({
   const { closeDialog } = useShell();
   // "Email me about comments" once changed here (Notifications), so Email forwarding agrees with it.
   const [commentEmails, setCommentEmails] = useState<boolean | null>(null);
+  // Dec 3 batch 47 (S10): the Slack column shows once the person has a working Slack link.
+  const [slackLinked, setSlackLinked] = useState(false);
 
   function onTabKey(event: KeyboardEvent<HTMLButtonElement>) {
     const index = SETTINGS_TABS.findIndex((t) => t.key === tab);
@@ -136,7 +138,7 @@ export function SettingsPanel({
                 <LoadFailed what="the email digest settings" onRetry={onRetry} />
               )}
               {/* Dec 3 batch 47 (note 15): connect your own Slack (shown once the workspace's Slack is connected). */}
-              <SlackLinkSection />
+              <SlackLinkSection onLinkedChange={setSlackLinked} />
               <NotificationMatrix
                 email={data.me.email}
                 settings={{
@@ -146,6 +148,7 @@ export function SettingsPanel({
                 onCommentEmailChange={setCommentEmails}
                 sending={data.email.sending}
                 mutes={data.me.mutes}
+                slackLinked={slackLinked}
               />
             </div>
           ) : (

@@ -10,6 +10,7 @@ import { isApiError } from "@alhc/core/api/core/errors";
 import { actionError, type ActionResult } from "@alhc/core/api/core/result";
 import { drainOutbox } from "@/lib/email";
 import { drainIntegrationOutbox } from "@/lib/integrations";
+import { drainSlackDms } from "@/lib/slack-dm";
 import { actionContext } from "./context";
 import { afterWritePlan, type RunOptions } from "./after-write";
 
@@ -30,6 +31,12 @@ export function deliverQueuedEmail(before?: () => Promise<unknown>) {
       await drainIntegrationOutbox({ max: 10 });
     } catch (error) {
       console.error("Integration delivery failed", error);
+    }
+    try {
+      // Dec 3 batch 47 (S10): notifications as Slack DMs for people who linked their Slack.
+      await drainSlackDms({ max: 10 });
+    } catch (error) {
+      console.error("Slack DM delivery failed", error instanceof Error ? error.message : "error");
     }
   });
 }

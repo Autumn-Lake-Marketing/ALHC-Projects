@@ -98,6 +98,8 @@ test("the service role and the anon key are used only where they always were", (
     "src/lib/actions/slack.ts", // the bot token, after the database confirmed a workspace admin
     "src/lib/email.ts", // the email outbox drain
     "src/lib/integrations.ts", // the Slack / webhook outbox drain
+    "src/lib/slack-dm.ts", // the Slack DM drain (Dec 3 batch 47, S10)
+    "src/lib/slack-inbound-runtime.ts", // the Slack routes, only after Slack's signature checked out (S10)
   ]);
   assert.deepEqual(users("anonContext"), [
     "src/app/api/calendar/[token]/route.ts",

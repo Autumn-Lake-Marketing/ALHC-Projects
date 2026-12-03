@@ -227,3 +227,30 @@ export function slackChannelErrorMessage(error: unknown, isPrivate = false): str
   if (code === "method_not_supported_for_channel_type") return "Invite the app to that private channel first: /invite @ALHC Projects.";
   return slackErrorMessage(error);
 }
+
+// Dec 3 batch 47 (S10): a message only one person sees, in a channel (or a thread of it) — chat:write.
+export async function slackPostEphemeral(
+  token: string,
+  message: { channel: string; user: string; text: string; thread_ts?: string },
+): Promise<void> {
+  await slackCall("chat.postEphemeral", token, { json: message });
+}
+
+// Dec 3 batch 47 (S10): a link to one message (for the task made from it); null when Slack won't say.
+export async function slackPermalink(token: string, channel: string, messageTs: string): Promise<string | null> {
+  const { body } = await slackCall("chat.getPermalink", token, { params: { channel, message_ts: messageTs } });
+  return typeof body.permalink === "string" && body.permalink.startsWith("https://") ? body.permalink : null;
+}
+
+// Dec 3 batch 47 (S10): answers an interaction through its response_url (Slack's hooks host only).
+export async function slackRespond(responseUrl: string, text: string): Promise<void> {
+  if (!/^https:\/\/hooks\.slack\.com\//.test(responseUrl)) return;
+  await fetch(responseUrl, {
+    method: "POST",
+    headers: { "Content-Type": "application/json; charset=utf-8" },
+    body: JSON.stringify({ response_type: "ephemeral", replace_original: false, text }),
+    redirect: "error",
+    cache: "no-store",
+    signal: AbortSignal.timeout(10_000),
+  });
+}

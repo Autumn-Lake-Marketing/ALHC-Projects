@@ -247,6 +247,9 @@ export type Database = {
           // Nov 1 notes, batch 9a: Pin / Unpin (set_comment_pinned); absent on a database without it.
           pinned_at?: string | null;
           pinned_by?: string | null;
+          // Dec 3 batch 47 (S10): a reply typed in a task's Slack thread (written only by the database).
+          slack_channel_id?: string | null;
+          slack_message_ts?: string | null;
         };
         Insert: {
           id?: string;
@@ -6043,6 +6046,18 @@ export type Database = {
         };
         Returns: Json;
       };
+      record_slack_thread_reply: {
+        Args: {
+          event_id: string;
+          team: string;
+          channel: string;
+          thread: string;
+          message_ts: string;
+          slack_user: string;
+          body: string;
+        };
+        Returns: Json;
+      };
       digest_email_items: {
         Args: { target_email: string };
         Returns: { item_id: string; kind: string; data: Json; created_at: string; parts: Json }[];
@@ -6102,6 +6117,10 @@ export type Database = {
       claim_scheduled_emails: {
         Args: { max_items?: number; only_id?: string | null };
         Returns: Database["public"]["Tables"]["email_outbox"]["Row"][];
+      };
+      claim_slack_dms: {
+        Args: { max_items?: number };
+        Returns: Json[];
       };
       alhc_queue_scheduled_emails: {
         Args: Record<PropertyKey, never>;
@@ -6198,9 +6217,30 @@ export type Database = {
         Args: { target_item: string; outcome: string; response?: Json | null; error_message?: string | null };
         Returns: undefined;
       };
+      complete_slack_dm: {
+        Args: {
+          target: string;
+          outcome: string;
+          error_code?: string | null;
+          needed_scopes?: string[] | null;
+          message_ts?: string | null;
+        };
+        Returns: string;
+      };
       create_task: {
         Args: { target_project: string; target_section: string | null; task_title: string };
         Returns: string;
+      };
+      create_task_from_slack: {
+        Args: {
+          team: string;
+          slack_user: string;
+          channel: string;
+          message_ts: string;
+          task_title: string;
+          task_notes: string | null;
+        };
+        Returns: Json;
       };
       decide_approval: {
         Args: { target_approval: string; decision: string; decision_note?: string | null };

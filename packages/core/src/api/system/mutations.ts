@@ -266,3 +266,76 @@ export async function createNotificationMuteLink(
   });
   return error || typeof data !== "string" ? null : data;
 }
+
+// ---------------------------------------------------------------------------------------------
+// Dec 3 batch 47 (S10): Slack DMs and what comes back from Slack (service role only)
+// ---------------------------------------------------------------------------------------------
+
+// Due DMs, checked again at send time (claim_slack_dms); each row is parsed by @alhc/core/slack-notify.
+export async function claimSlackDms(ctx: ApiContext, max: number): Promise<DbAnswer<Json[]>> {
+  return ctx.db.rpc("claim_slack_dms", { max_items: max });
+}
+
+// sent | mocked | retry | gone | scope | auth | error (complete_slack_dm). The error code is Slack's own code
+// only (never a token, a message, or who was written to).
+export async function completeSlackDm(
+  ctx: ApiContext,
+  id: string,
+  outcome: string,
+  details: { errorCode?: string | null; neededScopes?: string[] | null; messageTs?: string | null } = {},
+): Promise<string | null> {
+  const { data, error } = await ctx.db.rpc("complete_slack_dm", {
+    target: id,
+    outcome,
+    error_code: details.errorCode ?? null,
+    needed_scopes: details.neededScopes ?? null,
+    message_ts: details.messageTs ?? null,
+  });
+  return error ? null : (data ?? null);
+}
+
+export type SlackInboundAnswer = { status: string; task_id?: string; project_id?: string; comment_id?: string };
+
+function inboundAnswer(data: unknown): SlackInboundAnswer {
+  const o = data && typeof data === "object" ? (data as Record<string, unknown>) : {};
+  const text = (value: unknown) => (typeof value === "string" ? value : undefined);
+  return {
+    status: text(o.status) ?? "failed",
+    task_id: text(o.task_id),
+    project_id: text(o.project_id),
+    comment_id: text(o.comment_id),
+  };
+}
+
+// The "Create task in ALHC" shortcut: a task in the channel's project as the linked person, once per message.
+export async function createTaskFromSlack(
+  ctx: ApiContext,
+  input: { team: string; user: string; channel: string; messageTs: string; title: string; notes: string | null },
+): Promise<SlackInboundAnswer> {
+  const { data, error } = await ctx.db.rpc("create_task_from_slack", {
+    team: input.team,
+    slack_user: input.user,
+    channel: input.channel,
+    message_ts: input.messageTs,
+    task_title: input.title,
+    task_notes: input.notes,
+  });
+  return error ? { status: "failed" } : inboundAnswer(data);
+}
+
+// A reply in a task's Slack thread: a comment as the linked person, once per Slack event and message.
+export async function recordSlackThreadReply(
+  ctx: ApiContext,
+  input: { eventId: string; team: string; channel: string; thread: string; ts: string; user: string; text: string },
+): Promise<SlackInboundAnswer> {
+  const { data, error } = await ctx.db.rpc("record_slack_thread_reply", {
+    event_id: input.eventId,
+    team: input.team,
+    channel: input.channel,
+    thread: input.thread,
+    message_ts: input.ts,
+    slack_user: input.user,
+    body: input.text,
+  });
+  return error ? { status: "failed" } : inboundAnswer(data);
+}
