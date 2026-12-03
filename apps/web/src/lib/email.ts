@@ -1,4 +1,5 @@
 import "server-only";
+import { reminderDueText } from "@alhc/core/task-reminders";
 import {
   applyDesign,
   BRAND_SENDER_NAME,
@@ -401,6 +402,12 @@ function renderNotificationEmail(
     }
     default: {
       const field = str(data.field_name);
+      // Dec 3 batch 47 (note 14): a task reminder — never "Someone notified you about".
+      if (data.task_reminder === true) {
+        heading = `Reminder: ${quoted} · ${reminderDueText(data)}`;
+        rows.push({ label: "Project", value: context ?? "Private task (My tasks)" });
+        break;
+      }
       heading = field ? `${actor} changed ${field} on ${quoted}` : `${actor} notified you about ${quoted}`;
       if (context) rows.push({ label: "Project", value: context });
       break;

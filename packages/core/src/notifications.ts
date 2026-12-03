@@ -48,6 +48,11 @@ export const NOTIFICATION_KINDS = [
     description: "A task you follow is marked complete.",
   },
   {
+    key: "reminder",
+    label: "Reminders",
+    description: "A reminder set on a task assigned to you (or on a task you follow, when it asks) comes due.",
+  },
+  {
     key: "field_change",
     label: "Field changes",
     description: "A field set to “Notify followers when changed” changes on a task you follow.",
@@ -115,7 +120,7 @@ export function resolveNotificationSettings(
 
 // The kind an inbox item counts as (notification_category()): approval requests (and reminders, and "made
 // you an approver") are "approval_request", decisions "approval"; a rule item with data.field_change is
-// "field_change".
+// "field_change"; one with data.task_reminder (Dec 3 batch 47) is "reminder".
 export function notificationKindOf(item: { kind: string; data: Json }): NotificationKind {
   switch (item.kind) {
     case "assigned":
@@ -131,8 +136,9 @@ export function notificationKindOf(item: { kind: string; data: Json }): Notifica
       return "approval";
     default: {
       const d = item.data;
-      const fieldChange = !!d && typeof d === "object" && !Array.isArray(d) && d.field_change === true;
-      return fieldChange ? "field_change" : "rule";
+      const obj = !!d && typeof d === "object" && !Array.isArray(d) ? d : null;
+      if (obj?.task_reminder === true) return "reminder";
+      return obj?.field_change === true ? "field_change" : "rule";
     }
   }
 }

@@ -55,10 +55,17 @@ export const INBOX_CATEGORIES = [
   { key: "status_update", label: "Status updates" },
   { key: "approval", label: "Approvals" },
   { key: "completed", label: "Completed tasks" },
+  { key: "reminder", label: "Reminders" },
   { key: "field_change", label: "Field changes" },
   { key: "rule", label: "Automation notifications" },
 ] as const satisfies readonly { key: NotificationKind; label: string }[];
 export type InboxCategory = (typeof INBOX_CATEGORIES)[number]["key"];
+
+// Dec 3 batch 47 (note 14): a task reminder (kind "rule" with data.task_reminder).
+export function isTaskReminder(item: { kind: string; data: Json }): boolean {
+  const d = item.data;
+  return item.kind === "rule" && !!d && typeof d === "object" && !Array.isArray(d) && d.task_reminder === true;
+}
 
 export function isFieldChange(item: { kind: string; data: Json }): boolean {
   const d = item.data;

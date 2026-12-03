@@ -1,5 +1,6 @@
 // Big move 1: the task-pane area's types and pure mappers (no database access; safe to import anywhere,
 // the browser included).
+import type { TaskReminder } from "../../task-reminders";
 import type { CommentRefs } from "../comments/model";
 import type { Profile } from "../people/model";
 import type { Section } from "../projects/model";
@@ -118,6 +119,9 @@ export type TaskDetail = {
   ruleRuns?: TaskRuleRun[];
   // Nov 1 notes, batch 12 (83): the task (or a comment on it) came in by email. Empty without the update.
   emailActivity?: TaskEmailActivity[];
+  // Dec 3 batch 47 (note 14): the task's reminders, sorted by minutes before the due time. Task Viewers read
+  // them; Editors set them.
+  reminders?: TaskReminder[];
   // Nov 1 notes, batch 9a (10.4): the task's pinned comments, newest pin first (also in `comments` when
   // they're on the loaded page). Empty without the update.
   pinnedComments?: TaskComment[];

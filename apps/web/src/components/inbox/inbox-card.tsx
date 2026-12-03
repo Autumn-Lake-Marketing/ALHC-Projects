@@ -30,7 +30,8 @@ import type { Profile } from "@alhc/core/api/people/model";
 import { isUuid } from "@alhc/core/ids";
 import { accessRequestOf, isAccessGranted } from "@alhc/core/access-requests";
 import { AccessRequestDecision } from "@/components/inbox/access-request-decision";
-import { isFieldChange, type InboxDensity } from "@alhc/core/inbox";
+import { isFieldChange, isTaskReminder, type InboxDensity } from "@alhc/core/inbox";
+import { reminderDueText } from "@alhc/core/task-reminders";
 import { seedFromTitle } from "@/lib/task-seed";
 import { formatDueDate } from "@/lib/dates";
 import { inboxReviewHref } from "@alhc/core/approver-review";
@@ -129,6 +130,11 @@ export function describeInboxItem(item: InboxItem) {
   if (reminder) {
     const dueOn = dataText(item.data, "due_on");
     return { ruleName: null, verb: approvalReminderText(reminder), detail: dueOn && /^\d{4}-\d{2}-\d{2}$/.test(dueOn) ? `Approval due ${formatDueDate(dueOn)}` : null };
+  }
+  // Dec 3 batch 47 (note 14): a task reminder (kind rule with data.task_reminder; no actor).
+  if (isTaskReminder(item)) {
+    const d = item.data && typeof item.data === "object" && !Array.isArray(item.data) ? item.data : {};
+    return { ruleName: null, verb: "Reminder:", detail: reminderDueText(d) };
   }
   let verb: string = INBOX_KIND[item.kind].verb;
   if (item.kind === "approval_decided") verb = DECISION_VERB[dataText(item.data, "status") ?? ""] ?? verb;
