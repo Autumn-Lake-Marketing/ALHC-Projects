@@ -185,8 +185,10 @@ revoke all on function public.project_slack_channel(uuid) from public, anon;
 grant execute on function public.project_slack_channel(uuid) to authenticated;
 
 -- Connects a channel to the project, or (channel null) changes what the connected one posts. channel is
--- {"destination_id"} for a channel the workspace's app already lists, or {"id", "name", "is_private"} for
--- one the app just made or joined (saved as a workspace destination too, so automations can pick it).
+-- {"destination_id"}: a channel the workspace's app already lists (a channel the app just made is listed
+-- first by register_project_slack_channel, service role only, from Slack's own answer). Never a channel id,
+-- name, or privacy typed by the caller: slack_destinations are shared by the whole workspace (every
+-- project's picker, every automation), and only workspace admins (and Slack's own answers) change them.
 -- events null keeps the current list (every kind for a new connection); threaded null keeps the setting.
 create or replace function public.set_project_slack_channel(
   target_project uuid,
@@ -204,8 +206,6 @@ declare
   ws uuid;
   current_row public.project_slack_channels;
   dest public.slack_destinations;
-  channel_id text;
-  channel_name text;
   all_events constant text[] := array['task_created', 'assigned', 'completed', 'comment', 'approval_sent', 'approval_decided', 'due_changed'];
   clean_events text[];
 begin
@@ -249,28 +249,7 @@ begin
       raise exception 'That Slack channel isn''t connected' using errcode = 'no_data_found';
     end if;
   else
-    channel_id := channel ->> 'id';
-    channel_name := btrim(regexp_replace(coalesce(channel ->> 'name', ''), '^#', ''));
-    if channel_id is null or channel_id !~ '^[A-Z0-9]{6,30}$' then
-      raise exception 'That isn''t a Slack channel id' using errcode = 'check_violation';
-    end if;
-    if char_length(channel_name) not between 1 and 100 then
-      raise exception 'Name the Slack channel' using errcode = 'check_violation';
-    end if;
-    select * into dest from public.slack_destinations d
-    where d.workspace_id = ws and d.kind = 'channel' and d.slack_channel_id = channel_id and d.deleted_at is null;
-    if dest.id is null then
-      insert into public.slack_destinations (workspace_id, kind, slack_channel_id, name, is_private, created_by)
-      values (ws, 'channel', channel_id, channel_name, coalesce((channel ->> 'is_private')::boolean, false), auth.uid())
-      returning * into dest;
-    else
-      update public.slack_destinations d
-      set name = channel_name,
-          is_private = coalesce((channel ->> 'is_private')::boolean, d.is_private),
-          updated_at = now()
-      where d.id = dest.id
-      returning * into dest;
-    end if;
+    raise exception 'Pick a Slack channel the workspace''s app lists' using errcode = 'check_violation';
   end if;
 
   insert into public.project_slack_channels as c (project_id, destination_id, events, threaded, created_by, updated_by)
@@ -298,6 +277,66 @@ $$;
 
 revoke all on function public.set_project_slack_channel(uuid, jsonb, text[], boolean) from public, anon;
 grant execute on function public.set_project_slack_channel(uuid, jsonb, text[], boolean) to authenticated;
+
+-- Lists a channel the app just made (conversations.create) as a workspace destination, from Slack's own
+-- answer, so set_project_slack_channel can connect it by destination_id. Service role only: the server action
+-- calls it after the person's own context said they're one of the project's Owners and Slack made the
+-- channel; it checks that person's role again here. Answers the destination's id.
+create or replace function public.register_project_slack_channel(
+  target_project uuid,
+  acting_profile uuid,
+  channel jsonb
+)
+returns uuid
+language plpgsql
+security definer
+set search_path = ''
+as $$
+#variable_conflict use_variable
+declare
+  ws uuid;
+  dest_id uuid;
+  channel_id text := channel ->> 'id';
+  channel_name text := btrim(regexp_replace(coalesce(channel ->> 'name', ''), '^#', ''));
+begin
+  if acting_profile is null or not public.profile_is_allowlisted(acting_profile)
+    or public.project_role_rank(coalesce(public.profile_project_role(acting_profile, target_project), 'none'))
+       < public.project_role_rank('admin') then
+    raise exception 'Only the project''s Owners connect a Slack channel' using errcode = 'insufficient_privilege';
+  end if;
+  select p.workspace_id into ws from public.projects p where p.id = target_project and p.deleted_at is null;
+  if ws is null then
+    raise exception 'Project not found' using errcode = 'no_data_found';
+  end if;
+  if not exists (select 1 from public.slack_connections sc where sc.workspace_id = ws and sc.deleted_at is null) then
+    raise exception 'Slack isn''t connected' using errcode = 'check_violation';
+  end if;
+  if jsonb_typeof(channel) is distinct from 'object' or channel_id is null or channel_id !~ '^[A-Z0-9]{6,30}$' then
+    raise exception 'That isn''t a Slack channel id' using errcode = 'check_violation';
+  end if;
+  if char_length(channel_name) not between 1 and 100 then
+    raise exception 'Name the Slack channel' using errcode = 'check_violation';
+  end if;
+  perform pg_advisory_xact_lock(hashtextextended('alhc.slack_destination:' || ws::text || ':' || channel_id, 0));
+  select d.id into dest_id from public.slack_destinations d
+  where d.workspace_id = ws and d.kind = 'channel' and d.slack_channel_id = channel_id and d.deleted_at is null;
+  if dest_id is null then
+    insert into public.slack_destinations (workspace_id, kind, slack_channel_id, name, is_private, created_by)
+    values (ws, 'channel', channel_id, channel_name, coalesce((channel ->> 'is_private')::boolean, false), acting_profile)
+    returning id into dest_id;
+  else
+    -- Slack's own answer about the channel (as Refresh channels would read it).
+    update public.slack_destinations d
+    set name = channel_name, is_private = coalesce((channel ->> 'is_private')::boolean, d.is_private), updated_at = now()
+    where d.id = dest_id;
+  end if;
+  return dest_id;
+end;
+$$;
+
+revoke all on function public.register_project_slack_channel(uuid, uuid, jsonb) from public, anon, authenticated;
+select public.alhc_revoke_anon_execute(array['register_project_slack_channel(uuid, uuid, jsonb)']);
+grant execute on function public.register_project_slack_channel(uuid, uuid, jsonb) to service_role;
 
 -- Stops the project posting to its channel (the channel and its threads stay in Slack).
 create or replace function public.clear_project_slack_channel(target_project uuid)

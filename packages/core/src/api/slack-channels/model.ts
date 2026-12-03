@@ -6,5 +6,6 @@ export type { ProjectSlackChannel, SlackActivityEvent } from "../../slack-channe
 // A channel the app just made or joined.
 export type SlackChannelRef = { id: string; name: string; isPrivate: boolean };
 
-// What to connect: a channel the workspace's app already lists (a slack_destinations id), or one the app made.
-export type ProjectSlackChannelChoice = { destinationId: string } | { channel: SlackChannelRef };
+// What to connect: a channel the workspace's app already lists (a slack_destinations id). A channel the app
+// just made is listed first (registerProjectSlackChannel, from Slack's own answer).
+export type ProjectSlackChannelChoice = { destinationId: string };

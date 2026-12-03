@@ -176,6 +176,8 @@ test("the card: linked, and broken with Reconnect", () => {
   assert.match(linked, /Linked as <span[^>]*>Lee<\/span>/);
   assert.match(linked, /Unlink/);
   assert.doesNotMatch(linked, /Reconnect/);
+  // Alone on its row, Unlink lines up with "Linked as …" (the ghost button's padding pulled back).
+  assert.match(linked, /<button[^>]*data-slack-unlink=""[^>]*class="[^"]*-ml-2/);
   const broken = render(
     <SlackLinkCard
       teamName="AL"
@@ -186,6 +188,8 @@ test("the card: linked, and broken with Reconnect", () => {
   assert.match(broken, /Slack can’t reach you any more/);
   assert.match(broken, /deactivated/);
   assert.match(broken, /Reconnect/);
+  // Next to Reconnect it keeps its padding (a gap, not an overlap).
+  assert.doesNotMatch(broken, /<button[^>]*data-slack-unlink=""[^>]*class="[^"]*-ml-2/);
 });
 
 test("the card's code box: one-time-code, numbers only, Escape goes back a step", () => {

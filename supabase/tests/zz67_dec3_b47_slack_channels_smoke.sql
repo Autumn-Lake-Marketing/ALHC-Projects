@@ -136,18 +136,70 @@ begin
   assert jsonb_array_length(result -> 'events') = 7 and (result ->> 'threaded')::boolean and (result ->> 'connected')::boolean,
     'every kind on, threaded, by default';
   assert result::text not like '%xoxb%', 'never the token';
-  -- Q links the same channel by id: the existing destination is reused.
-  result := public.set_project_slack_channel(q, '{"id": "C0B47AAAA", "name": "#design"}'::jsonb, null, null);
+  -- Q links the same channel: the existing destination is reused.
+  result := public.set_project_slack_channel(q, jsonb_build_object('destination_id', dest), null, null);
   assert (result -> 'channel' ->> 'destination_id')::uuid = dest, 'one destination per channel';
-  -- R: a channel the app just made (new destination), completions only, no threads.
+  -- F15: an Owner can't rename, re-flag as private, or invent a workspace destination with typed channel data.
   begin
-    perform public.set_project_slack_channel(r, '{"id": "C0B47BBBB", "name": "r-feed", "is_private": true}'::jsonb,
-      array['completed', 'bogus'], false);
+    perform public.set_project_slack_channel(q, '{"id": "C0B47AAAA", "name": "leadership-private", "is_private": true}'::jsonb, null, null);
+    raise exception 'typed channel data must not reach the shared destinations';
+  exception when check_violation then null;
+  end;
+  begin
+    perform public.set_project_slack_channel(q, '{"id": "C0B47ZZZZ", "name": "made-up"}'::jsonb, null, null);
+    raise exception 'a channel nobody verified must not be listed';
+  exception when check_violation then null;
+  end;
+  assert exists (select 1 from jsonb_array_elements(public.slack_settings() -> 'destinations') d
+                 where (d ->> 'id')::uuid = dest and d ->> 'name' = 'design' and not coalesce((d ->> 'is_private')::boolean, false)),
+    'the shared destination keeps its name and privacy';
+  assert not exists (select 1 from jsonb_array_elements(public.slack_settings() -> 'destinations') d
+                     where d ->> 'name' in ('made-up', 'leadership-private')), 'nothing invented';
+  -- A client can't call the service role's registration.
+  begin
+    perform public.register_project_slack_channel(r, 'a31b4709-0000-4000-8000-000000000001',
+      '{"id": "C0B47ZZZZ", "name": "made-up"}'::jsonb);
+    raise exception 'register_project_slack_channel is the service role''s';
+  exception when insufficient_privilege then null;
+  end;
+end $$;
+
+-- R: a channel the app just made, listed by the service role from Slack's own answer (after the Owner's own
+-- check), then connected by its destination: completions only, no threads.
+reset role;
+set role service_role;
+do $$
+declare
+  r uuid := (select id from b47c_ids where name = 'r');
+  dest uuid;
+begin
+  begin
+    perform public.register_project_slack_channel(r, 'a31b4709-0000-4000-8000-000000000002',
+      '{"id": "C0B47BBBB", "name": "r-feed", "is_private": true}'::jsonb);
+    raise exception 'only an Owner of the project lists a made channel';
+  exception when insufficient_privilege then null;
+  end;
+  dest := public.register_project_slack_channel(r, 'a31b4709-0000-4000-8000-000000000001',
+    '{"id": "C0B47BBBB", "name": "#r-feed", "is_private": true}'::jsonb);
+  assert dest = public.register_project_slack_channel(r, 'a31b4709-0000-4000-8000-000000000001',
+    '{"id": "C0B47BBBB", "name": "r-feed", "is_private": true}'::jsonb), 'one destination per channel';
+  insert into b47c_ids values ('rdest', dest);
+end $$;
+reset role;
+set role authenticated;
+select set_config('request.jwt.claim.sub', 'a31b4709-0000-4000-8000-000000000001', false) is not null as ok \gset
+do $$
+declare
+  r uuid := (select id from b47c_ids where name = 'r');
+  dest uuid := (select id from b47c_ids where name = 'rdest');
+  result jsonb;
+begin
+  begin
+    perform public.set_project_slack_channel(r, jsonb_build_object('destination_id', dest), array['completed', 'bogus'], false);
     raise exception 'an unknown kind should fail';
   exception when check_violation then null;
   end;
-  result := public.set_project_slack_channel(r, '{"id": "C0B47BBBB", "name": "#r-feed", "is_private": true}'::jsonb,
-    array['completed', 'completed'], false);
+  result := public.set_project_slack_channel(r, jsonb_build_object('destination_id', dest), array['completed', 'completed'], false);
   assert result -> 'events' = '["completed"]'::jsonb and not (result ->> 'threaded')::boolean
     and (result -> 'channel' ->> 'is_private')::boolean and result -> 'channel' ->> 'name' = 'r-feed', format('R, got %s', result);
   assert exists (select 1 from jsonb_array_elements(public.slack_settings() -> 'destinations') d where d ->> 'name' = 'r-feed'),
@@ -440,7 +492,9 @@ do $$
 declare
   result jsonb;
 begin
-  result := public.set_project_slack_channel((select id from b47c_ids where name = 'p'), '{"id": "C0B47AAAA", "name": "design"}'::jsonb, null, null);
+  result := public.set_project_slack_channel((select id from b47c_ids where name = 'p'),
+    jsonb_build_object('destination_id', (select (d ->> 'id')::uuid from jsonb_array_elements(public.slack_settings() -> 'destinations') d
+                                          where d ->> 'name' = 'design')), null, null);
   assert result -> 'channel' ->> 'name' = 'design', 'connected again';
   perform public.clear_project_slack_channel((select id from b47c_ids where name = 'p'));
   perform public.clear_project_slack_channel((select id from b47c_ids where name = 'q'));

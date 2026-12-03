@@ -17,6 +17,7 @@ import {
 import { createApiContext, type Db } from "@alhc/core/api/core/context";
 import {
   clearProjectSlackChannel,
+  registerProjectSlackChannel,
   setProjectSlackChannel,
   updateProjectSlackActivity,
 } from "@alhc/core/api/slack-channels/mutations";
@@ -116,8 +117,22 @@ test("the layer sends what the RPCs expect and checks its input first", async ()
     fn: "set_project_slack_channel",
     args: { target_project: PROJECT, channel: { destination_id: DEST }, events: null, threaded: null },
   });
-  await setProjectSlackChannel(ctx, PROJECT, { channel: { id: "C0B47BBBB", name: "#new-one", isPrivate: true } });
-  assert.deepEqual((calls[1].args as { channel: unknown }).channel, { id: "C0B47BBBB", name: "new-one", is_private: true });
+  // A channel the app made is listed first by the service role (from Slack's answer), then connected by id.
+  const { db: adminDb, calls: adminCalls } = fakeDb({ register_project_slack_channel: { data: DEST } });
+  const registered = await registerProjectSlackChannel(createApiContext(adminDb), {
+    projectId: PROJECT,
+    profileId: DEST,
+    channel: { id: "C0B47BBBB", name: "#new-one", isPrivate: true },
+  });
+  assert.equal(registered, DEST);
+  assert.deepEqual(adminCalls[0].args, {
+    target_project: PROJECT,
+    acting_profile: DEST,
+    channel: { id: "C0B47BBBB", name: "new-one", is_private: true },
+  });
+  // The person's own call never carries a channel id, name, or privacy.
+  await setProjectSlackChannel(ctx, PROJECT, { destinationId: DEST });
+  assert.deepEqual((calls[1].args as { channel: unknown }).channel, { destination_id: DEST });
   await updateProjectSlackActivity(ctx, PROJECT, { events: ["due_changed", "comment"], threaded: false });
   assert.deepEqual(calls[2].args, { target_project: PROJECT, channel: null, events: ["comment", "due_changed"], threaded: false });
   await clearProjectSlackChannel(ctx, PROJECT);
@@ -127,8 +142,8 @@ test("the layer sends what the RPCs expect and checks its input first", async ()
   const before = calls.length;
   for (const bad of [
     () => setProjectSlackChannel(ctx, "nope", { destinationId: DEST }),
-    () => setProjectSlackChannel(ctx, PROJECT, { channel: { id: "lowercase", name: "x", isPrivate: false } }),
-    () => setProjectSlackChannel(ctx, PROJECT, { channel: { id: "C0B47BBBB", name: "  ", isPrivate: false } }),
+    () => registerProjectSlackChannel(ctx, { projectId: PROJECT, profileId: DEST, channel: { id: "lowercase", name: "x", isPrivate: false } }),
+    () => registerProjectSlackChannel(ctx, { projectId: PROJECT, profileId: DEST, channel: { id: "C0B47BBBB", name: "  ", isPrivate: false } }),
     () => updateProjectSlackActivity(ctx, PROJECT, { events: ["comment", "bogus"] }),
   ]) {
     await assert.rejects(bad(), (e) => isApiError(e) && e.code === "invalid");

@@ -7278,6 +7278,10 @@ export type Database = {
         Args: { target_project: string; channel?: Json | null; events?: string[] | null; threaded?: boolean | null };
         Returns: Json | null;
       };
+      register_project_slack_channel: {
+        Args: { target_project: string; acting_profile: string; channel: Json };
+        Returns: string;
+      };
       trash_task: {
         Args: { target_task: string };
         Returns: string;
