@@ -50,6 +50,7 @@ test("item 1: exactly the pane-only actions are screen-only", () => {
     "editComment",
     "setFollowing",
     "setTaskCompleted",
+    "setTaskReminders", // batch 47: reminders show only in the pane's due date row
     "toggleReaction",
     "updateTask",
   ]);

@@ -89,7 +89,7 @@ test("reminder items are their own kind (Inbox on, email off by default)", () =>
   assert.equal(notificationKindOf({ kind: "rule", data: { field_change: true } }), "field_change");
   assert.equal(notificationKindOf({ kind: "rule", data: {} }), "rule");
   const settings = resolveNotificationSettings([], true);
-  assert.deepEqual(settings.reminder, { inbox: true, email: false, slack: false });
+  assert.deepEqual(settings.reminder, { inbox: true, email: false, slack: true }); // Slack on by default for reminders (S10: only linked people get DMs)
   const chosen = resolveNotificationSettings([], true, [{ kind: "reminder", channel: "email", enabled: true }]);
   assert.equal(chosen.reminder.email, true);
 });
