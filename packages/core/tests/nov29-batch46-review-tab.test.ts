@@ -144,8 +144,9 @@ test("team: the approver's turn, someone else waits, changes go back with the ne
 
   const changes = trackOf(approvalTask([teamRound({ status: "changes_requested", requests: [request({ status: "changes_requested" })] })]));
   const paused = reviewNextStep(changes, facts({ canActOnApproval: true, paused: true, teamDeciders: ["Dana"] }));
-  assert.equal(paused.text, "Dana asked for changes. Read the feedback, then upload a new version.");
-  assert.deepEqual(paused.action, { kind: "open_block", role: "team", label: "Mark feedback read" });
+  // Dec 3 batch 47 (note 11): an old "paused" task gets the same next step: upload and send again.
+  assert.equal(paused.text, "Dana asked for changes. Upload a new version and send round 2.");
+  assert.deepEqual(paused.action, { kind: "team_send", label: "Upload new version" });
   const ready = reviewNextStep(changes, facts({ canActOnApproval: true, teamDeciders: ["Dana"] }));
   assert.deepEqual(ready.action, { kind: "team_send", label: "Upload new version" });
   assert.match(ready.text, /send round 2\.$/);

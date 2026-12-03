@@ -3,12 +3,14 @@
 // Nov 24 batch 45: the task card's Review section (docs/design/task-card/png/03, 05b, 09): below the
 // subtasks and above Files and comments. The blue "Team approver" block (the approval: decisions, the
 // approver's file review, Hand off / Withdraw, feedback, history) and the amber "Outside reviewer" block
-// (who, when it's due, whether the email went out, Send / Copy review link / Remind / Retry). In the
-// parallel order a note says Done needs both. Each indicator appears once here; the step track at the top
-// of the card jumps to these blocks.
+// (who, when it's due, whether the email went out, Send / Copy review link / Remind / Retry). Each indicator
+// appears once here; the step track at the top of the card jumps to these blocks. Dec 3 batch 47 (note 1):
+// each block says one short status line (its pill); the rest (how the outside review works, the round, the
+// due date, who sent it, the email's delivery; in the parallel order, that Done needs both) sits behind a
+// small (i). An email problem stays in view: it needs someone to act.
 
 import { useState, useSyncExternalStore } from "react";
-import { Check, Copy, Eye, Info, Lock, Mail, PanelsTopLeft, RotateCcw, Send, TriangleAlert, Bell, ArrowRight } from "lucide-react";
+import { Check, Copy, Eye, Lock, Mail, PanelsTopLeft, RotateCcw, Send, TriangleAlert, Bell, ArrowRight } from "lucide-react";
 import type { ApprovalTrack, TrackStep } from "@alhc/core/approval-track";
 import { currentRoles } from "@alhc/core/approval-track";
 import type { TaskDetail } from "@alhc/core/api/task-pane/model";
@@ -18,9 +20,11 @@ import { reviewSendGate } from "@alhc/core/external-review";
 import { useNotify, useServerAction } from "@/components/toast";
 import { copyReviewLink, resendReviewCheck } from "@/lib/actions/reviews";
 import { formatDueDate } from "@/lib/dates";
+import { InfoHint, InfoRows } from "@/components/info-hint";
+import { outsideInfoRows } from "@alhc/core/approval-summary";
 import { ApprovalTaskBanner } from "./task-approval-banner";
 import { SendReviewDialog } from "./send-review-dialog";
-import { LocalDateTime, OutsideAvatar, RoleTag } from "./approval-track";
+import { OutsideAvatar, RoleTag } from "./approval-track";
 
 // A clock that ticks every 30 seconds (null while rendering on the server), for "not confirmed" below.
 function subscribeClock(callback: () => void) {
@@ -69,10 +73,6 @@ export function TaskReviewSection({
   const byId = new Map(profiles.map((p) => [p.id, p]));
   const nameOf = (id: string) => (byId.get(id) ? displayName(byId.get(id)!) : "Someone");
   const outside = track.steps.find((s) => s.role === "outside") ?? null;
-  const team = track.steps.find((s) => s.role === "team") ?? null;
-  const parallel = track.order === "parallel" && Boolean(team && outside);
-  const teamNames = (team?.personIds ?? []).map((id) => nameOf(id).split(/\s+/)[0]);
-  const outsideName = outside?.outside?.name?.split(/\s+/)[0] ?? outside?.outside?.email ?? "the outside reviewer";
   return (
     <section className="mt-6" aria-labelledby={`review-heading-${task.id}`} data-review-section={track.order}>
       <div className="mb-2 flex items-center justify-between gap-2">
@@ -92,15 +92,7 @@ export function TaskReviewSection({
           <OutsideReviewerBlock task={task} step={outside} memberId={memberId} order={track.order} onOpenReviewTab={onOpenReviewTab} nameOf={nameOf} />
         ) : null}
       </div>
-      {parallel ? (
-        <p className="mt-2.5 flex items-start gap-1.5 text-xs leading-[18px] text-zinc-600" data-parallel-note="">
-          <Info className="mt-px size-3.5 shrink-0 text-zinc-400" aria-hidden />
-          <span>
-            Done lights up when both {teamNames.length ? teamNames.join(" and ") : "the team"} and {outsideName} approve. If either asks for changes,
-            round {(track.round ?? 0) + 1} goes to both.
-          </span>
-        </p>
-      ) : null}
+      {/* Dec 3 batch 47 (note 1): the parallel note ("Done needs both") is in the team block's (i). */}
       {currentRoles(track).length === 0 && track.steps.every((s) => s.state === "done") ? null : null}
     </section>
   );
@@ -109,6 +101,7 @@ export function TaskReviewSection({
 type Badge = { text: string; className: string; icon: typeof Eye };
 
 function outsideBadge(step: TrackStep, emailFailed: boolean): Badge {
+  // Dec 3 batch 47 (note 1): the pill is the block's one status line, so an open review says when it's due.
   if (emailFailed && step.state === "current") return { text: "Email didn’t go out", className: "bg-red-100 text-red-800", icon: TriangleAlert };
   switch (step.state) {
     case "locked":
@@ -119,7 +112,11 @@ function outsideBadge(step: TrackStep, emailFailed: boolean): Badge {
       return { text: "Changes requested", className: "bg-amber-100 text-amber-800", icon: RotateCcw };
     case "current":
       return step.sentAt
-        ? { text: `Reviewing now · sent ${formatDueDate(step.sentAt.slice(0, 10))}`, className: "bg-amber-500 text-white", icon: Eye }
+        ? {
+            text: `Reviewing now · ${step.dueOn ? `due ${formatDueDate(step.dueOn)}` : `sent ${formatDueDate(step.sentAt.slice(0, 10))}`}`,
+            className: "bg-amber-500 text-white",
+            icon: Eye,
+          }
         : { text: "Ready to send", className: "bg-amber-100 text-amber-900", icon: Send };
     default:
       return { text: step.status, className: "bg-zinc-100 text-zinc-600", icon: Lock };
@@ -163,14 +160,16 @@ function OutsideReviewerBlock({
   const emailFailed = open && (emailStatus === "failed" || unconfirmed);
   const badge = outsideBadge(step, Boolean(emailFailed));
   const due = step.dueOn;
+  const delivery = round?.deliveryStatus ?? null;
 
-  let meta: string;
+  // The round in a few words, behind the (i) (note 1).
+  let meta: string | null;
   if (step.state === "locked" || (!round && step.state !== "done")) {
-    meta = `Reviews by email link, no login · approves each file or pins comments${due ? ` · due ${formatDueDate(due)}` : ""}`;
+    meta = null;
   } else if (round && open) {
     const files = round.fileCount ? `${round.fileCount} ${round.fileCount === 1 ? "file" : "files"}` : null;
     const seen = round.lastViewedAt ? `opened ${formatDueDate(round.lastViewedAt.slice(0, 10))}` : "not opened yet";
-    meta = [`Round ${round.round}`, files, seen, due ? `due ${formatDueDate(due)}` : null].filter(Boolean).join(" · ");
+    meta = [`Round ${round.round}`, files, seen].filter(Boolean).join(" · ");
   } else if (round) {
     const approved =
       round.approvedFiles !== null && round.approvedFiles !== undefined && round.fileCount
@@ -181,6 +180,26 @@ function OutsideReviewerBlock({
   } else {
     meta = step.status;
   }
+  // The email in a few words when it went out without a problem (problems stay in view below).
+  const emailOk = Boolean(round && emailStatus === "sent" && delivery !== "bounced" && delivery !== "complained");
+  const emailInfo =
+    emailOk && round
+      ? [
+          `Sent${round.emailAttemptedAt ? ` ${formatDueDate(round.emailAttemptedAt.slice(0, 10))}` : ""}`,
+          delivery === "delivered" ? "delivered" : delivery === "delayed" ? "delivery delayed" : null,
+        ]
+          .filter(Boolean)
+          .join(" · ")
+      : null;
+  const infoRows = outsideInfoRows({
+    dueLabel: due ? formatDueDate(due) : null,
+    round: meta,
+    sent:
+      round?.createdBy && step.state !== "locked"
+        ? `By ${nameOf(round.createdBy)}${round.createdAt ? ` · ${formatDueDate(round.createdAt.slice(0, 10))}` : ""}`
+        : null,
+    email: emailInfo,
+  });
 
   async function copyLink() {
     if (!round) return;
@@ -215,7 +234,6 @@ function OutsideReviewerBlock({
 
   const canSendNow = step.state === "current" && !open && gate.allowed;
   const lockedReason = step.state === "locked" ? `${first} gets the review link after the team approves` : gate.reason;
-  const delivery = round?.deliveryStatus ?? null;
 
   return (
     <section
@@ -228,9 +246,14 @@ function OutsideReviewerBlock({
     >
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
         <RoleTag role="outside" />
-        <span className={`inline-flex max-w-full items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-medium whitespace-nowrap ${badge.className}`} data-outside-badge="">
-          <badge.icon className="size-3 shrink-0" aria-hidden />
-          <span className="truncate">{badge.text}</span>
+        <span className="flex min-w-0 max-w-full items-center gap-1">
+          <span className={`inline-flex min-w-0 max-w-full items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-medium whitespace-nowrap ${badge.className}`} data-outside-badge="">
+            <badge.icon className="size-3 shrink-0" aria-hidden />
+            <span className="truncate">{badge.text}</span>
+          </span>
+          <InfoHint label="How the outside review works">
+            <InfoRows rows={infoRows} />
+          </InfoHint>
         </span>
       </div>
       <p className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-sm font-medium text-zinc-800">
@@ -240,11 +263,7 @@ function OutsideReviewerBlock({
           · <a href={`mailto:${reviewer.email}`} className="hover:underline">{reviewer.email}</a>
         </span>
       </p>
-      <p className="mt-1.5 text-xs leading-[17px] text-zinc-600" data-outside-meta="">
-        {meta}
-      </p>
-
-      {round && emailStatus ? (
+      {round && emailStatus && !emailOk ? (
         <p
           className={`mt-1 flex flex-wrap items-center gap-1 text-xs ${emailFailed || delivery === "bounced" || delivery === "complained" ? "text-red-700" : "text-zinc-500"}`}
           data-outside-email={emailStatus}
@@ -254,13 +273,8 @@ function OutsideReviewerBlock({
           {emailStatus === "sent" ? (
             delivery === "bounced" ? (
               <>The email bounced: {first}’s address didn’t accept it. Check the address, then send again.</>
-            ) : delivery === "complained" ? (
-              <>{first} marked the email as spam.</>
             ) : (
-              <>
-                Email sent{round.emailAttemptedAt ? <> <LocalDateTime iso={round.emailAttemptedAt} /></> : null}
-                {delivery === "delivered" ? " · delivered" : delivery === "delayed" ? " · delivery delayed" : ""}
-              </>
+              <>{first} marked the email as spam.</>
             )
           ) : emailStatus === "failed" ? (
             <>The email didn’t go out{(justSent?.reason ?? round.emailError) ? `: ${justSent?.reason ?? round.emailError}` : ""}.</>
@@ -339,9 +353,6 @@ function OutsideReviewerBlock({
           </span>
         ) : null}
       </div>
-      {round?.createdBy && step.state !== "locked" ? (
-        <p className="mt-1.5 text-2xs text-zinc-400">Sent by {nameOf(round.createdBy)}</p>
-      ) : null}
       {sending ? <SendReviewDialog task={task} onClose={() => setSending(false)} /> : null}
     </section>
   );

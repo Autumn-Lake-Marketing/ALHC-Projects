@@ -55,17 +55,28 @@ export const INBOX_CATEGORIES = [
   { key: "status_update", label: "Status updates" },
   { key: "approval", label: "Approvals" },
   { key: "completed", label: "Completed tasks" },
+  { key: "reminder", label: "Reminders" },
   { key: "field_change", label: "Field changes" },
   { key: "rule", label: "Automation notifications" },
 ] as const satisfies readonly { key: NotificationKind; label: string }[];
 export type InboxCategory = (typeof INBOX_CATEGORIES)[number]["key"];
+
+// Dec 3 batch 47 (note 14): a task reminder (kind "rule" with data.task_reminder).
+export function isTaskReminder(item: { kind: string; data: Json }): boolean {
+  const d = item.data;
+  return item.kind === "rule" && !!d && typeof d === "object" && !Array.isArray(d) && d.task_reminder === true;
+}
 
 export function isFieldChange(item: { kind: string; data: Json }): boolean {
   const d = item.data;
   return item.kind === "rule" && !!d && typeof d === "object" && !Array.isArray(d) && Boolean(d.field_change);
 }
 
-export const inboxCategory = (item: { kind: string; data: Json }): InboxCategory => notificationKindOf(item);
+// The Filter keeps one "Approvals" category: requests and decisions together.
+export const inboxCategory = (item: { kind: string; data: Json }): InboxCategory => {
+  const kind = notificationKindOf(item);
+  return kind === "approval_request" ? "approval" : kind;
+};
 
 // The Filter menu's state: no categories = every kind. Kept in the page (not the URL) while the
 // person moves between tabs.

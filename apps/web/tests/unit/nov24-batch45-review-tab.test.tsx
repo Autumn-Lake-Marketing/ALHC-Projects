@@ -170,11 +170,11 @@ test("the approver sees the per-file review in the card, the outside reviewer wa
   // Strip: both files, each with the team chip (Avi, reviewing) — the outside chips wait for the loaded rounds.
   assert.match(html, /holiday-flyer-v2\.png/);
   assert.match(html, /data-file-chip="team:pending"/);
-  // The card: Team approver · You with Approve file / Has feedback for the shown file.
+  // The card: Team approver · You with the one decision panel (Dec 3 batch 47: Approve / Request changes,
+  // one message, pins on the file — no per-file buttons).
   assert.match(html, /Team approver<span class="normal-case"> · You<\/span>/);
-  assert.match(html, /data-approver-review="panel"/);
-  assert.match(html, /Approve file/);
-  assert.match(html, /Has feedback/);
+  assert.match(html, /data-approver-decision="panel"/);
+  assert.doesNotMatch(html, /Approve file|Has feedback|Note for the assignee/);
   // Batch 46: one status line says it's the approver's turn (the outside reviewer comes after, sequential).
   assert.match(html, /data-review-next="">Your turn: review 2 files and approve or ask for changes\./);
   // Comments on the shown file: the round 1 note by the team approver, in blue.
@@ -184,12 +184,13 @@ test("the approver sees the per-file review in the card, the outside reviewer wa
   const r2 = html.indexOf("Waiting on Avi");
   const r1 = html.indexOf("Changes requested by Avi");
   assert.ok(r2 > 0 && r1 > r2, "round 2 above round 1");
-  assert.match(html, /Add a comment on this file/);
+  // The pending approver comments through pins and the message, not the file comment box.
+  assert.doesNotMatch(html, /Add a comment on this file/);
 });
 
 test("someone else sees the team's state, not the decision controls", () => {
   const html = render(<TaskReviewTab task={task()} profiles={people} memberId="cg" />);
-  assert.doesNotMatch(html, /data-approver-review="panel"/);
+  assert.doesNotMatch(html, /data-approver-decision=/);
   assert.match(html, /Waiting on Avi/);
   assert.match(html, /Waiting on Avi to approve\. Sarah gets it after that\./);
 });

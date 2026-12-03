@@ -4,7 +4,8 @@ import { removeStaleFormUploads } from "@/lib/form-uploads";
 import { sendReviewNudges } from "@/lib/review-nudges";
 import { removePurgedFiles } from "@/lib/trash-files";
 import { drainIntegrationOutbox } from "@/lib/integrations";
-import { queueScheduledEmails, workflowTick } from "@alhc/core/api/system/mutations";
+import { drainSlackDms } from "@/lib/slack-dm";
+import { queueScheduledEmails, reminderTick, workflowTick } from "@alhc/core/api/system/mutations";
 import { adminContext } from "@/lib/server/context";
 
 // Scheduler entry point (Vercel Cron, or any external scheduler sending
@@ -35,11 +36,18 @@ export async function GET(request: Request) {
   // A failure here never holds up delivery of what's already queued.
   const queued = await queueScheduledEmails(ctx);
   if (queued.error && queued.error.code !== "PGRST202") console.error("Queueing digests and reports failed", queued.error.code);
+  // Dec 3 batch 47: due task reminders (pg_cron runs alhc_reminder_tick every 5 minutes on the hosted database;
+  // this covers databases without pg_cron). Idempotent, so running both is harmless; before the migration the
+  // function doesn't exist (PGRST202 → nothing to do). Runs before the drain so reminder emails go out now.
+  const reminders = await reminderTick(ctx);
+  if (reminders.error && reminders.error.code !== "PGRST202") console.error("Task reminders failed", reminders.error.code);
   const email = await drainOutbox({ max: 50 });
   const integrations = await drainIntegrationOutbox({ max: 50 });
+  // Dec 3 batch 47 (S10): notifications as Slack DMs (a failure never holds up the rest).
+  const slackDms = await drainSlackDms({ max: 50 }).catch(() => null);
   // Nov 10 batch 36: the one automatic reminder to external reviewers who haven't answered in 24 hours.
   const reviewReminders = await sendReviewNudges(ctx).catch(() => null);
   const formUploads = await removeStaleFormUploads(ctx);
   const trashFiles = await removePurgedFiles(ctx);
-  return Response.json({ tick: tick.data, scheduled: queued.data ?? null, email, integrations, reviewReminders, formUploads, trashFiles });
+  return Response.json({ tick: tick.data, scheduled: queued.data ?? null, reminders: reminders.data ?? null, email, integrations, slackDms, reviewReminders, formUploads, trashFiles });
 }

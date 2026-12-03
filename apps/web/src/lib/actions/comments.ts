@@ -5,6 +5,9 @@ import * as commentsApi from "@alhc/core/api/comments/mutations";
 import * as commentsQueries from "@alhc/core/api/comments/queries";
 import type { ActionResult } from "@alhc/core/api/core/result";
 import type { SubmitterConversation, TaskComment } from "@alhc/core/api/task-pane/model";
+import { after } from "next/server";
+import { reviewMediaKind } from "@alhc/core/review-checks";
+import { requestReviewThumbnails } from "@/lib/review-thumbnail-request";
 import { run, runWith, SCREEN_ONLY } from "@/lib/server/action";
 import { actionContext } from "@/lib/server/context";
 
@@ -93,7 +96,20 @@ export async function registerAttachment(input: {
   contentType: string | null;
   sizeBytes: number;
 }): Promise<ActionResult & { attachmentId?: string }> {
-  return runWith((ctx) => commentsApi.registerAttachment(ctx, input));
+  const result = await runWith((ctx) => commentsApi.registerAttachment(ctx, input));
+  // Batch 47 (note 17): a PDF's first-page thumbnail is drawn once, right after it's uploaded (by the
+  // uploader, an Editor, whose own client stores it), so the Files preview shows it at once later.
+  const attachmentId = result.attachmentId;
+  if (attachmentId && reviewMediaKind(input.fileName, input.contentType) === "pdf") {
+    after(() =>
+      requestReviewThumbnails({
+        taskId: input.taskId,
+        expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+        assets: [{ assetId: attachmentId, attachmentId }],
+      }).then(() => undefined),
+    );
+  }
+  return result;
 }
 
 export async function deleteAttachment(attachmentId: string): Promise<ActionResult> {

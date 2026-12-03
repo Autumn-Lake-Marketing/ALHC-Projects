@@ -9,6 +9,8 @@ import { commentEditMsLeft, commentEditWindowOpen } from "@alhc/core/comment-edi
 import { heldValue, sameIdSet, type Held } from "@alhc/core/held-edit";
 import { clearPinOverrides, setPinOverride, settledPinOverrides, usePinOverrides } from "@/components/task/pinned-comments-store";
 import { FeedbackSubtaskButton } from "@/components/task/feedback-subtask";
+import { FileChip, type FileChipFile } from "@/components/task/file-chip";
+import { fileCommentTarget, outsideFeedbackLines, outsidePinKey, reviewTabFiles } from "@alhc/core/review-tab";
 import Link from "next/link";
 import { Bell, BellOff, Mail, Pencil, Pin, PinOff, SmilePlus, Trash2, UserPlus, X, Zap } from "lucide-react";
 import { DictationBar, TalkButton } from "@/components/dictation-button";
@@ -178,6 +180,18 @@ export function TaskActivity({
   const canFeedbackSubtask = canAddSubtask(task);
   const refs: CommentRefs = task.commentRefs ?? { tasks: {}, projects: {} };
   const candidates = mentionCandidates(task, profiles, memberId);
+  // Batch 47 (note 6a): the files a "<file name>: …" comment can be about — the Review tab's current files
+  // first (a re-uploaded file with the same name is the latest round's), then the task's other files,
+  // newest first.
+  const rounds = task.approval?.rounds;
+  const fileCandidates = useMemo<FileChipFile[]>(() => {
+    const current = reviewTabFiles(rounds ?? [], [], task.attachments).map((f) => ({ id: f.attachmentId, name: f.name, contentType: f.contentType }));
+    const rest = [...task.attachments]
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      .filter((a) => !current.some((c) => c.id === a.id))
+      .map((a) => ({ id: a.id, name: a.fileName, contentType: a.contentType }));
+    return [...current, ...rest];
+  }, [rounds, task.attachments]);
   const nameOf = (profileId: string | null) => {
     const profile = profileId ? profilesById.get(profileId) : undefined;
     return profile ? displayName(profile) : "Someone";
@@ -588,6 +602,7 @@ export function TaskActivity({
                     people={profiles}
                     taskId={task.id}
                     taskIsSubtask={task.isSubtask}
+                    fileCandidates={fileCandidates}
                     feedbackTask={canFeedbackSubtask ? task : null}
                   />
                 ))}
@@ -662,6 +677,7 @@ export function TaskActivity({
                   people={profiles}
                   taskId={task.id}
                   taskIsSubtask={task.isSubtask}
+                  fileCandidates={fileCandidates}
                   feedbackTask={canFeedbackSubtask ? task : null}
                 />
               ),
@@ -733,6 +749,7 @@ function CommentItem({
   taskId,
   taskIsSubtask = true,
   feedbackTask = null,
+  fileCandidates = [],
 }: {
   comment: TaskComment;
   // Still on its way to the server (optimistic): no edit, delete, or reactions yet.
@@ -757,6 +774,8 @@ function CommentItem({
   taskIsSubtask?: boolean;
   // Editors (131): a submitter's emailed reply or a review's outcome gets "Create subtask".
   feedbackTask?: TaskDetail | null;
+  // Batch 47 (note 6a): the task's files, so "<file name>: …" starts with a chip that opens the Review tab.
+  fileCandidates?: readonly FileChipFile[];
 }) {
   const notify = useNotify();
   const [pending, run] = useServerAction();
@@ -775,6 +794,7 @@ function CommentItem({
   // of the comment changes (its refetch after the save, or a live message).
   const [savedBody, setSavedBody] = useState<Held<string> | null>(null);
   const shownBody = heldValue(comment.body, savedBody);
+  const fileTarget = !automation && comment.authorId && !comment.email ? fileCommentTarget(shownBody, fileCandidates) : null;
 
   function save() {
     const body = draft?.trim();
@@ -905,7 +925,15 @@ function CommentItem({
               received ? <EmailFiles files={comment.emailFiles ?? []} skipped={comment.emailSkipped ?? []} /> : null
             }
           >
-            {received ? comment.body : <MentionText body={comment.body} people={mentioned} describe={describe} teams={teams} refs={refs} />}
+            {received ? (
+              comment.reviewCheckId ? (
+                <ReviewAnswerBody body={comment.body} reviewCheckId={comment.reviewCheckId} taskId={taskId} files={fileCandidates} />
+              ) : (
+                comment.body
+              )
+            ) : (
+              <MentionText body={comment.body} people={mentioned} describe={describe} teams={teams} refs={refs} />
+            )}
           </EmailCard>
           {comment.reviewCheckId ? <ReviewLink /> : null}
           {received && feedbackTask && !sending ? (
@@ -973,14 +1001,25 @@ function CommentItem({
           />
         ) : (
           <p className="mt-0.5 whitespace-pre-wrap break-words text-sm leading-relaxed text-zinc-800">
-            <MentionText
-              body={shownBody}
-              people={mentioned}
-              describe={describe}
-              teams={teams}
-              refs={refs}
-              emailPeople={automation ? people : undefined}
-            />
+            {fileTarget ? (
+              <>
+                {/* Batch 47 (note 6a): a comment posted on a file from the Review tab starts with the file. */}
+                <FileChip file={fileTarget.file} taskId={taskId} highlightKey={sending ? null : `comment:${comment.id}`} className="align-baseline" />
+                {/* The chip's own box separates it from the text; a visible ":" after its padding read as
+                    "…jpg : Awesome". Screen readers still hear "file: text". */}
+                <span className="sr-only">:</span>{" "}
+                <MentionText body={fileTarget.rest.trimStart()} people={mentioned} describe={describe} teams={teams} refs={refs} />
+              </>
+            ) : (
+              <MentionText
+                body={shownBody}
+                people={mentioned}
+                describe={describe}
+                teams={teams}
+                refs={refs}
+                emailPeople={automation ? people : undefined}
+              />
+            )}
           </p>
         )}
         {comment.reviewCheckId ? <ReviewLink /> : null}
@@ -1119,6 +1158,50 @@ function EmailInLine({ email, sender }: { email: TaskEmailActivity; sender: stri
         {emailActivityText(email.kind, sender, email.subject)} · <Timestamp iso={email.createdAt} />
       </p>
     </li>
+  );
+}
+
+// Batch 47 (note 6a): an outside reviewer's answer with its "Feedback:" lines' file names as chips that open
+// the file in the Review tab, on that round, with the pin lit up. Everything else reads as written.
+function ReviewAnswerBody({
+  body,
+  reviewCheckId,
+  taskId,
+  files,
+}: {
+  body: string;
+  reviewCheckId: string;
+  taskId: string;
+  files: readonly FileChipFile[];
+}) {
+  const lines = outsideFeedbackLines(body, files.map((f) => f.name));
+  if (!lines.length) return <>{body}</>;
+  const byNumber = new Map(lines.map((l) => [l.number, l] as const));
+  const all = body.split("\n");
+  const from = all.findIndex((line) => line.trim() === "Feedback:");
+  return (
+    <>
+      {all.map((line, i) => {
+        const head = i > from ? /^(\d+)\. /.exec(line) : null;
+        const item = head ? byNumber.get(Number(head[1])) : undefined;
+        const file = item ? files.find((f) => f.name === item.fileName) : undefined;
+        const end = i < all.length - 1 ? "\n" : "";
+        if (!item || !file || !line.startsWith(`${item.number}. ${item.fileName}`)) return <span key={i}>{line + end}</span>;
+        return (
+          <span key={i} data-review-answer-line={item.number}>
+            {`${item.number}. `}
+            <FileChip
+              file={file}
+              taskId={taskId}
+              roundKey={`outside:${reviewCheckId}`}
+              highlightKey={outsidePinKey(reviewCheckId, item.number)}
+              className="align-baseline"
+            />
+            {line.slice(`${item.number}. ${item.fileName}`.length) + end}
+          </span>
+        );
+      })}
+    </>
   );
 }
 

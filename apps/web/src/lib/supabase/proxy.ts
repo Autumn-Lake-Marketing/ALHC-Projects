@@ -31,6 +31,9 @@ const PUBLIC_PATHS = [
   // Security audit 2 (Nov 12, batch 41): browsers' reports of the report-only content policy, sent from
   // signed-out pages too (sign-in, public forms). It stores nothing and answers 204.
   "/api/csp-report",
+  // Dec 3 batch 47 (S10): Slack's Events API and Interactivity requests, verified by Slack's signature
+  // (SLACK_SIGNING_SECRET) over the raw body before anything is read; no session.
+  "/api/slack",
 ];
 
 function isPublicPath(pathname: string) {

@@ -4,6 +4,7 @@ import { getViewer } from "../auth/queries";
 import { type ApiContext, read } from "../core/context";
 import { maybe, rpcMissing } from "../core/db";
 import type { MySettings } from "./model";
+import { listMyNotificationMutes } from "../notifications/queries";
 import { listTeams } from "../teams/queries";
 import { getWorkspace, getWorkWeek, isWorkspaceAdmin } from "../workspace/queries";
 import { type CheckedMode, DEFAULT_CHECKED_MODE, isCheckedMode } from "../../checklist";
@@ -70,7 +71,7 @@ export const getMySettings = read(async (ctx: ApiContext, myTasksLayout: string 
   const { user, allowlisted } = await getViewer(ctx);
   if (!user || !allowlisted) return null;
   const supabase = ctx.db;
-  const [profile, admin, teams, workspace, notificationRows, emailPreferences, preferences] = await Promise.all([
+  const [profile, admin, teams, workspace, notificationRows, emailPreferences, preferences, notificationPreferences, mutes] = await Promise.all([
     supabase.from("profiles").select("full_name, avatar_url, email_comments, joined_at").eq("id", user.id).maybeSingle(),
     isWorkspaceAdmin(ctx),
     listTeams(ctx),
@@ -78,6 +79,9 @@ export const getMySettings = read(async (ctx: ApiContext, myTasksLayout: string 
     supabase.from("notification_settings").select("kind, inbox, email"),
     getMyEmailPreferences(ctx),
     getProfilePreferences(ctx),
+    // Dec 3 batch 47: switches per kind and channel (the new kind, Slack), and what the person turned off.
+    supabase.from("notification_preferences").select("kind, channel, enabled"),
+    listMyNotificationMutes(ctx),
   ]);
   const [myTasksChecked, workWeek, personalWorkWeek] = await Promise.all([getMyTasksChecked(ctx), getWorkWeek(ctx), getMyPersonalWorkWeek(ctx)]);
   const layout = myTasksLayout;
@@ -104,7 +108,8 @@ export const getMySettings = read(async (ctx: ApiContext, myTasksLayout: string 
     emailComments: row?.email_comments ?? true,
     notifications: notificationRows.error
       ? null
-      : resolveNotificationSettings(notificationRows.data ?? [], row?.email_comments ?? true),
+      : resolveNotificationSettings(notificationRows.data ?? [], row?.email_comments ?? true, notificationPreferences.data ?? []),
+    mutes,
     emailPreferences,
     joinedAt: row?.joined_at ?? null,
     signInMethod: providers.includes("google") ? "google" : "password",

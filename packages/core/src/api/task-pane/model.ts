@@ -1,5 +1,6 @@
 // Big move 1: the task-pane area's types and pure mappers (no database access; safe to import anywhere,
 // the browser included).
+import type { TaskReminder } from "../../task-reminders";
 import type { CommentRefs } from "../comments/model";
 import type { Profile } from "../people/model";
 import type { Section } from "../projects/model";
@@ -118,6 +119,9 @@ export type TaskDetail = {
   ruleRuns?: TaskRuleRun[];
   // Nov 1 notes, batch 12 (83): the task (or a comment on it) came in by email. Empty without the update.
   emailActivity?: TaskEmailActivity[];
+  // Dec 3 batch 47 (note 14): the task's reminders, sorted by minutes before the due time. Task Viewers read
+  // them; Editors set them.
+  reminders?: TaskReminder[];
   // Nov 1 notes, batch 9a (10.4): the task's pinned comments, newest pin first (also in `comments` when
   // they're on the loaded page). Empty without the update.
   pinnedComments?: TaskComment[];
@@ -239,7 +243,21 @@ export type TaskApprovalInfo = {
   // The guided setup's follow-up (Nov 1 notes, batch 9a): what happens after approval (null = not chosen:
   // complete the task), its section, and whether approvers get due-date reminders. Ready for approval
   // starts from it. Null on a database without this release's update.
-  followUp?: { afterApproval: AfterApproval | null; sectionId: string | null; reminders: boolean } | null;
+  // Dec 3 batch 47 (note 4): `setBy` = who last chose the outcome (null = an automation, or before batch
+  // 47); `canChange` = whether the viewer may change it (approval_followup_changeable: no preset yet, or
+  // they're a project Owner, the task's creator, or the one who chose it). Ready for approval shows a
+  // preset read-only to everyone else. `usable` = whether the viewer can send the preset as is
+  // (approval_followup_usable, send_for_approval's rule): false for a "move to a section" preset whose
+  // section left the task's projects or that neither its chooser nor the viewer can carry out (Editor of
+  // its project); such a preset doesn't lock the outcome, so Ready for approval opens the choice.
+  followUp?: {
+    afterApproval: AfterApproval | null;
+    sectionId: string | null;
+    reminders: boolean;
+    setBy?: string | null;
+    canChange?: boolean;
+    usable?: boolean;
+  } | null;
   approverIds: string[];
   mode: "any" | "all";
   dueOn: string | null;

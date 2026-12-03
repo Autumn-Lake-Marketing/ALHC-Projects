@@ -33,8 +33,8 @@ export function parseTaskKind(value: unknown): TaskKind {
 // (approval_rounds; task_approval_state() in the database):
 //   not_sent           no round yet, or the last one was withdrawn
 //   pending            waiting on the approvers
-//   changes_requested  an approver asked for changes — back with the assignee (paused until they mark
-//   rejected           the feedback received)
+//   changes_requested  an approver asked for changes — back with the assignee to upload a new version and
+//   rejected           send it again (Dec 3 batch 47, note 11: no "Feedback received" step)
 //   approved           approved (completes the task unless "More steps after approval" was ticked)
 export const APPROVAL_TASK_STATUSES = ["not_sent", "pending", "changes_requested", "rejected", "approved"] as const;
 export type ApprovalTaskStatus = (typeof APPROVAL_TASK_STATUSES)[number];
@@ -58,9 +58,11 @@ export function approvalOpen(status: ApprovalTaskStatus | null) {
   return status === "pending";
 }
 
-// "Changes requested · Paused" — paused = back with the assignee, who hasn't marked the feedback received.
-export function approvalStatusText(status: ApprovalTaskStatus, paused = false) {
-  return paused ? `${APPROVAL_STATUS_LABELS[status]} · Paused` : APPROVAL_STATUS_LABELS[status];
+// The status in words. Dec 3 batch 47 (note 11): nothing is "paused" any more (sending again is the next
+// step), so `paused` is ignored; the parameter stays for older callers.
+export function approvalStatusText(status: ApprovalTaskStatus, _paused = false) {
+  void _paused;
+  return APPROVAL_STATUS_LABELS[status];
 }
 
 // The view filter `approval` (validate_view_filters): any of these.
@@ -69,7 +71,8 @@ export type ApprovalFilterKey = (typeof APPROVAL_FILTER_KEYS)[number];
 
 export const APPROVAL_FILTER_LABELS: Record<ApprovalFilterKey, string> = {
   ...APPROVAL_STATUS_LABELS,
-  paused: "Paused (feedback not received yet)",
+  // The key stays for saved views; it matches changes / rejections that weren't sent again yet.
+  paused: "Back with the assignee (not sent again yet)",
   waiting_on_me: "Waiting on me to approve",
 };
 

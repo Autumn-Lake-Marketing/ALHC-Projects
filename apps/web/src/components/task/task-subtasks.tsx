@@ -29,6 +29,7 @@ import type { TitleAsset } from "@alhc/core/title-assets";
 import { TaskLink } from "@/components/task/task-link";
 import { seedFromSubtask } from "@/lib/task-seed";
 import { usePendingCreates, withPendingCreate } from "@/lib/pending-creates";
+import { refreshTaskPane, useTaskPaneFetchedAt } from "./task-pane-store";
 import { useSubtaskPrefs } from "./subtask-prefs";
 import { SUBTASK_SORTS, SUBTASK_SORT_LABELS, isOrganized, organizeSummary, organizeSubtasks, type SubtaskPrefs } from "@alhc/core/subtask-view";
 
@@ -95,7 +96,19 @@ export function TaskSubtasks({
   // Nov 2 notes (batch 16, 121): a new subtask shows at once with what was typed; its number fills in
   // when the saved one replaces it (pending-creates.ts).
   const pendingScope = `subtasks:${task.id}`;
-  const pendingAdds = usePendingCreates(pendingScope, task.subtasks);
+  // Batch 47 (note 7): a saved one stays until a fetched copy of the task has it; the pane refetches its
+  // own task when no copy came (a page refresh wouldn't reach it). The server copy is when the last fetch
+  // (or server render) landed: a live patch changes task.subtasks but isn't the server deciding, so it can
+  // resolve a pending row (the saved id shows) but never drop one.
+  // A fetch that went out before the save answered can't drop a saved one (review round 2, Codex F4). A
+  // page's server render has no start time this list can trust (it may have read before the save), so it
+  // counts as early too (round 3): only the pane's own fetch, sent after the save, retires a missing row.
+  const paneFetched = useTaskPaneFetchedAt(task.id);
+  const pendingAdds = usePendingCreates(pendingScope, task.subtasks, {
+    serverCopy: paneFetched ?? 0,
+    serverCopyStartedAt: paneFetched?.startedAt ?? 0,
+    ask: () => refreshTaskPane(task.id),
+  });
   // Oct 27 notes (batch 5): Filter (Hide completed, Assigned to me) and Sort, remembered per person.
   const { prefs, setPrefs } = useSubtaskPrefs();
   const me = memberId ?? null;
@@ -118,10 +131,10 @@ export function TaskSubtasks({
   const [blockParent, setBlockParent] = useState(false);
   const canEdit = taskPermissions(task).canEdit;
   // Nov 5 note 166: this task's files, so a subtask named after one (made from feedback on it) shows it as
-  // a chip that opens the file.
+  // a chip that opens the file — batch 47 (note 9): in this task's Review tab.
   const titleAssets = useMemo(
-    () => task.attachments.map((a) => ({ id: a.id, name: a.fileName, contentType: a.contentType })),
-    [task.attachments],
+    () => task.attachments.map((a) => ({ id: a.id, name: a.fileName, contentType: a.contentType, taskId: task.id })),
+    [task.attachments, task.id],
   );
   const done = allSubtasks.filter((s) => s.completedAt).length;
   const approvalBySubtask = new Map(task.approvals.filter((a) => a.subtaskId).map((a) => [a.subtaskId!, a] as const));
@@ -520,7 +533,7 @@ function SubtaskName({
       <span
         data-subtask-name=""
         onClick={(e) => {
-          if (!canEdit || (e.target as HTMLElement).closest("a")) return;
+          if (!canEdit || (e.target as HTMLElement).closest("a, [data-file-chip], [data-title-mention]")) return;
           setEditing(true);
         }}
         className={`min-w-0 flex-1 truncate px-1 text-sm ${tone} ${canEdit ? "cursor-text rounded-md border border-transparent py-0.5 hover:border-zinc-200" : ""}`}

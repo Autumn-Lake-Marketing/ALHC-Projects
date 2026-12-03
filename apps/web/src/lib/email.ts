@@ -1,4 +1,5 @@
 import "server-only";
+import { reminderDueText } from "@alhc/core/task-reminders";
 import {
   applyDesign,
   BRAND_SENDER_NAME,
@@ -17,7 +18,7 @@ import {
   type ResolvedDesign,
 } from "@/lib/email-design";
 import { submitterResponseSubject } from "@alhc/core/comment-email";
-import { emailSectionHeading, layout, payloadOf, str, type OutboxRow, type Rendered } from "@/lib/email-layout";
+import { emailSectionHeading, layout, payloadOf, str, type Action, type OutboxRow, type Rendered } from "@/lib/email-layout";
 import { isInboundEmailConfigured, replyAddress, SUBMITTER_REPLY_MARKER } from "@/lib/email-reply";
 import { renderDigestEmail, renderReportEmail, unsubscribeLinks } from "@/lib/email-scheduled";
 import { backgroundOrigin } from "@/lib/origin";
@@ -29,7 +30,9 @@ import {
   claimNotificationEmails,
   claimScheduledEmails,
   completeEmailOutbox,
+  createNotificationMuteLink,
 } from "@alhc/core/api/system/mutations";
+import { emailMuteTargets, muteLinkUrls } from "@alhc/core/notification-mutes";
 import {
   approvalRoundFiles,
   digestEmailContents,
@@ -115,6 +118,20 @@ export function emailTaskLabel(
   return { label: first.label, prefix: rest.length ? `${first.label} +${rest.length}` : first.label, wrap: first.wrap };
 }
 
+// Dec 3 batch 47 (note 12): the mute links of a notification or comment email — "Mute this task", "Mute this
+// project" (each a 7-day link to the signed-in confirm page, made for this email's recipient), and "Notification
+// settings". Without an origin there are no links.
+export type MuteLinks = { task: string | null; project: string | null };
+
+export function notificationFooterLinks(muteLinks: MuteLinks | null | undefined, origin: string | null): Action[] {
+  if (!origin) return [];
+  return [
+    ...(muteLinks?.task ? [{ label: "Mute this task", href: muteLinks.task }] : []),
+    ...(muteLinks?.project ? [{ label: "Mute this project", href: muteLinks.project }] : []),
+    { label: "Notification settings", href: `${origin}${settingsHref("notifications")}` },
+  ];
+}
+
 // A follower's comment email: task, project, who commented, the comment, and an Open task link. No-reply
 // (Comments and reply by email): workspace people answer in the app; only a form submitter's response
 // email can be answered by email (renderSubmitterResponseEmail).
@@ -123,6 +140,7 @@ function renderCommentEmail(
   design?: AppliedDesign | null,
   queuedWrap = true,
   numbers: EmailNumber[] | null = null,
+  muteLinks: MuteLinks | null = null,
 ): Rendered {
   const p = payloadOf(row);
   const taskTitle = str(p.task_title) ?? "a task";
@@ -153,6 +171,7 @@ function renderCommentEmail(
           ? `You were @mentioned. Choose which emails you get in Settings → Notifications${origin ? ` (${origin}${settingsHref("notifications")})` : ""}.`
           : `You follow this task. Turn off comment emails in Settings → Notifications${origin ? ` (${origin}${settingsHref("notifications")})` : ""}.`,
       ],
+      footerLinks: notificationFooterLinks(muteLinks, origin),
       design,
     },
   );
@@ -316,6 +335,8 @@ export function approvalNotificationParts(
   actor: string,
   quoted: string,
 ): { heading: string; action: string } {
+  // Dec 3 batch 47 (note 3): made an approver before the task is sent — nothing to review yet.
+  if (data.event === "approver_added") return { heading: `${actor} made you an approver of ${quoted}`, action: "Open task" };
   const reminder = data.reminder === "overdue" ? "Reminder: approval overdue" : data.reminder === "due_soon" ? "Reminder: approval due tomorrow" : null;
   const heading = reminder
     ? `${reminder} · ${quoted}`
@@ -325,7 +346,12 @@ export function approvalNotificationParts(
   return { heading, action: "Open review" };
 }
 
-function renderNotificationEmail(row: OutboxRow, design?: AppliedDesign | null, approvalFiles: ApprovalEmailFile[] = []): Rendered {
+function renderNotificationEmail(
+  row: OutboxRow,
+  design?: AppliedDesign | null,
+  approvalFiles: ApprovalEmailFile[] = [],
+  muteLinks: MuteLinks | null = null,
+): Rendered {
   const p = payloadOf(row);
   const data = p.data && typeof p.data === "object" && !Array.isArray(p.data) ? p.data : {};
   const actor = str(p.actor_name) ?? "Someone";
@@ -376,6 +402,12 @@ function renderNotificationEmail(row: OutboxRow, design?: AppliedDesign | null, 
     }
     default: {
       const field = str(data.field_name);
+      // Dec 3 batch 47 (note 14): a task reminder — never "Someone notified you about".
+      if (data.task_reminder === true) {
+        heading = `Reminder: ${quoted} · ${reminderDueText(data)}`;
+        rows.push({ label: "Project", value: context ?? "Private task (My tasks)" });
+        break;
+      }
       heading = field ? `${actor} changed ${field} on ${quoted}` : `${actor} notified you about ${quoted}`;
       if (context) rows.push({ label: "Project", value: context });
       break;
@@ -385,7 +417,10 @@ function renderNotificationEmail(row: OutboxRow, design?: AppliedDesign | null, 
   const path = str(p.path);
   // An approval request opens its review page (note 159); everything else the item's own link.
   const taskId = str(p.task_id);
-  const review = str(p.item_kind) === "approval_requested" && taskId && isUuid(taskId) ? approverReviewHref(taskId) : null;
+  // Dec 3 batch 47: "made you an approver" has no round yet, so it opens the task.
+  const approverAdded = data.event === "approver_added";
+  const review =
+    !approverAdded && str(p.item_kind) === "approval_requested" && taskId && isUuid(taskId) ? approverReviewHref(taskId) : null;
   const href = origin ? (review ? `${origin}${review}` : path && path.startsWith("/") ? `${origin}${path}` : null) : null;
   const field = str(data.field_name);
   const body =
@@ -410,6 +445,7 @@ function renderNotificationEmail(row: OutboxRow, design?: AppliedDesign | null, 
     footer: [
       `You get this email because it’s on in Settings → Notifications${origin ? ` (${origin}${settingsHref("notifications")})` : ""}. Your Inbox has it too unless you turned that off.`,
     ],
+    footerLinks: notificationFooterLinks(muteLinks, origin),
     design,
   });
 }
@@ -425,16 +461,18 @@ export function renderEmail(
     // C17 (Nov 10): the task's link for an automation email to a teammate (internal design), from the
     // design context's project; else the My tasks link.
     taskHref?: string | null;
+    // Dec 3 batch 47: notification and comment emails' "Mute this task / project" links.
+    muteLinks?: MuteLinks | null;
   } = {},
 ): Rendered {
   const design = options.design ?? defaultAppliedDesign(guessDesignKind(row));
   const numbers = options.taskNumbers ?? null;
-  if (row.comment_id) return renderCommentEmail(row, design, options.requestWrap !== false, numbers);
+  if (row.comment_id) return renderCommentEmail(row, design, options.requestWrap !== false, numbers, options.muteLinks ?? null);
   if (isSubmitterResponse(row)) {
     return renderSubmitterResponseEmail(row, Boolean(options.canReply), design, options.requestWrap !== false, numbers);
   }
   if (isInvite(row)) return renderInviteEmail(row, design);
-  if (isNotification(row)) return renderNotificationEmail(row, design, options.approvalFiles);
+  if (isNotification(row)) return renderNotificationEmail(row, design, options.approvalFiles, options.muteLinks ?? null);
   const p = payloadOf(row);
   const { label, prefix, wrap } = emailTaskLabel(str(p.request_label), options.requestWrap !== false, numbers);
   const taskTitle = str(p.task_title) ?? "your request";
@@ -903,6 +941,28 @@ async function approvalEmailFiles(row: OutboxRow, ctx: ApiContext): Promise<Appr
   }
 }
 
+// Dec 3 batch 47 (note 12): a mute link token for this email's recipient (create_notification_mute_link, service
+// role; the database keeps only its hash, never in the outbox row, which task readers can see). Best effort:
+// without one the email links only to Notification settings. The token is never logged.
+async function emailMuteLinks(row: OutboxRow, ctx: ApiContext): Promise<MuteLinks | null> {
+  const targets = emailMuteTargets(row);
+  const origin = backgroundOrigin();
+  if (!targets || !row.to_profile_id || !origin) return null;
+  try {
+    const token = await createNotificationMuteLink(ctx, {
+      profileId: row.to_profile_id,
+      taskId: targets.taskId,
+      projectId: targets.projectId,
+      category: targets.category,
+      channel: "email",
+      sourceEmail: row.id,
+    });
+    return token ? muteLinkUrls(origin, token, targets) : null;
+  } catch {
+    return null;
+  }
+}
+
 async function deliver(
   row: OutboxRow,
   ctx: ApiContext,
@@ -921,7 +981,8 @@ async function deliver(
   } else {
     reply = await replyTo(row, ctx);
     const approvalFiles = await approvalEmailFiles(row, ctx);
-    email = renderEmail(row, { canReply: Boolean(reply), design, requestWrap, taskNumbers, approvalFiles, taskHref });
+    const muteLinks = await emailMuteLinks(row, ctx);
+    email = renderEmail(row, { canReply: Boolean(reply), design, requestWrap, taskNumbers, approvalFiles, taskHref, muteLinks });
   }
   if (!isEmailConfigured()) {
     const template =

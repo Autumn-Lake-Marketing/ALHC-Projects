@@ -10,7 +10,16 @@ import { InboxToolbar } from "@/components/inbox/inbox-toolbar";
 import { useTaskHref } from "@/components/project/shared";
 import { useOpenTaskId } from "@/components/shell/right-panel";
 import { ShowMoreRows, useGroupPages } from "@/components/show-more";
-import { useServerAction } from "@/components/toast";
+import { useNotify, useServerAction } from "@/components/toast";
+import { useShell } from "@/components/shell/shell-context";
+import {
+  muteNotifications,
+  restoreNotificationKind,
+  turnOffNotificationKind,
+  unmuteNotifications,
+} from "@/lib/actions/notifications";
+import { inboxMuteTargets, muteToastText, type MuteScope } from "@alhc/core/notification-mutes";
+import { notificationKindLabel, notificationKindOf } from "@alhc/core/notifications";
 import { EmptyState, HEADER_TAB } from "@/components/ui";
 import { archiveInboxItems, markInboxRead, markInboxUnread, setInboxBookmark } from "@/lib/actions/inbox";
 import { type ActionResult } from "@alhc/core/api/core/result";
@@ -65,6 +74,8 @@ export function InboxView({
   const pages = useGroupPages();
   const density = useInboxDensity();
   const [, run] = useServerAction();
+  const notify = useNotify();
+  const { openDialog } = useShell();
   const confirm = useConfirm();
   const [filter, setFilter] = useState<InboxFilter>(NO_INBOX_FILTER);
   const [sort, setSort] = useState<InboxSort>("newest");
@@ -94,6 +105,42 @@ export function InboxView({
     }),
   );
   const stateOf = (item: InboxItem) => states.get(item.id) as CardState;
+
+  // Dec 3 batch 47 (note 12): the card's "…" menu. A toast says what was turned off, with Undo.
+  function mute(item: InboxItem, scope: MuteScope) {
+    const target = inboxMuteTargets(item)[scope];
+    if (!target) return;
+    void run(async () => {
+      const result = await muteNotifications({
+        scope,
+        taskId: scope === "task" ? target.id : null,
+        projectId: scope === "project" ? target.id : null,
+        source: "inbox",
+      });
+      const muteId = result.muteId;
+      if (!result.error && muteId) {
+        notify(
+          muteToastText(scope, result.name ?? target.name),
+          result.created ? { label: "Undo", onClick: () => void run(() => unmuteNotifications(muteId)) } : undefined,
+        );
+      }
+      return result;
+    });
+  }
+  function turnOffKind(item: InboxItem) {
+    const label = notificationKindLabel(notificationKindOf(item));
+    void run(async () => {
+      const result = await turnOffNotificationKind(notificationKindOf(item));
+      const previous = result.previous;
+      if (!result.error && previous) {
+        notify(`Turned off “${label}”`, {
+          label: "Undo",
+          onClick: () => void run(() => restoreNotificationKind(previous)),
+        });
+      }
+      return result;
+    });
+  }
   const isRead = (item: InboxItem) => stateOf(item).read;
 
   // Archiving here (Activity) or moving back (Archive), and removing a bookmark (Bookmarks), take the
@@ -267,6 +314,9 @@ export function InboxView({
                               onBookmark={(bookmarked) =>
                                 change([item.id], { bookmarked }, () => setInboxBookmark(item.id, bookmarked))
                               }
+                              onMute={(scope) => mute(item, scope)}
+                              onTurnOffKind={() => turnOffKind(item)}
+                              onOpenSettings={() => openDialog({ kind: "settings", tab: "notifications" })}
                             />
                           ))}
                           {group.items.length > pages.limit(pageKey) ? (

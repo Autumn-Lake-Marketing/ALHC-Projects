@@ -301,6 +301,7 @@ export function BoardView({
                   projectId={projectId}
                   sectionId={group.target.sectionId}
                   tasks={optimisticTasks.filter((t) => t.sectionId === (group.target.kind === "section" ? group.target.sectionId : null))}
+                  serverCopy={serverTasks}
                   position="top"
                   variant="card"
                 />
@@ -364,6 +365,8 @@ export function BoardView({
                   projectId={projectId}
                   sectionId={group.target.sectionId}
                   tasks={optimisticTasks.filter((t) => t.sectionId === (group.target.kind === "section" ? group.target.sectionId : null))}
+                  serverCopy={serverTasks}
+                  morePages={(group.total ?? group.tasks.length) > visibleTasks(group).length}
                   position="bottom"
                   variant="card"
                 />

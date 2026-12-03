@@ -197,8 +197,9 @@ test("not sent: the assignee (or an Editor) gets Ready for approval; Viewers onl
   const editor = banner(approvalTask("editor", info()));
   assert.ok(button(editor, "Ready for approval"), "any Editor can send it too");
   assert.match(editor, /Change/, "Editors choose the approvers");
-  assert.match(editor, /Who decides/);
-  assert.match(editor, /Any one can approve/);
+  // Dec 3 batch 47 (note 2): one approver, so no "how they decide" anywhere.
+  assert.doesNotMatch(editor, /Who decides/);
+  assert.doesNotMatch(editor, /Any one can approve/);
   assert.match(editor, /Approval due/);
 
   const viewer = banner(approvalTask("viewer", info()));
@@ -225,7 +226,9 @@ test("pending: an approver sees Approve / Request changes / Reject and Hand off;
   // 161) the row's next step opens the file-by-file review (batch 45: "Review & approve"; in the pane it's the
   // card's Review tab); Reject stays in the row.
   assert.ok(button(approver, "Reject"));
-  assert.ok(!button(approver, "Approve"), "files are approved one by one, not with one button");
+  // Dec 3 batch 47 (note 8): no one-click Approve in the row; Approve is a choice in the one decision panel.
+  const row = approver.slice(0, approver.indexOf('data-approver-review="compact"'));
+  assert.ok(approver.includes('data-approver-review="compact"') && !button(row, "Approve"), "no one-click Approve in the row");
   assert.match(approver, /data-approval-open-review=""/);
   assert.match(approver, />Review &amp; approve<\/button>/);
   const textOnly = banner(
@@ -259,28 +262,29 @@ test("pending: an approver sees Approve / Request changes / Reject and Hand off;
   assert.match(twoAll, /Everyone must approve/);
 });
 
-test("changes requested / rejected: paused until the assignee marks it received, with the note up front", () => {
+test("changes requested / rejected: straight back to the assignee (no Feedback received step), with the note up front", () => {
   const changes = round({
     status: "changes_requested",
     decidedBy: "sam",
     decidedAt: "2026-10-21T00:00:00Z",
     requests: [request({ status: "changes_requested", decisionNote: "Make the logo bigger", decidedAt: "2026-10-21T00:00:00Z" })],
   });
+  // Dec 3 batch 47 (note 11): an old "paused" task gets the same next step as any other: upload and send.
   const paused = banner(approvalTask("commenter", info({ status: "changes_requested", paused: true, rounds: [changes] }), { assigneeId: "me" }));
-  assert.match(paused, /data-approval-paused="true"/);
-  assert.match(paused, /Paused/);
-  assert.match(paused, /Sam Approver requested changes\. Paused until you mark the feedback received\./);
+  assert.doesNotMatch(paused, /data-approval-paused/);
+  assert.doesNotMatch(paused, /Paused|paused/);
+  assert.match(paused, /Sam Approver requested changes\. Back with you: upload a new version and send round 2\./);
   // Nov 4 notes (batch 27, 161): the note is a pill next to the files, amber for changes requested.
   const pausedFeedback = feedback(approvalTask("commenter", info({ status: "changes_requested", paused: true, rounds: [changes] }), { assigneeId: "me" }));
   assert.match(pausedFeedback, /data-feedback-pill="changes_requested"/);
   assert.match(pausedFeedback, /Make the logo bigger/);
   assert.match(paused, /data-feedback-pill="changes_requested"/, "the feedback is inside the approval section");
-  assert.ok(button(paused, "Feedback received"));
-  assert.ok(!button(paused, "Ready for approval"), "not until the feedback is marked received");
+  assert.ok(!/Feedback received|Rejection received/.test(paused), "no mark-it-received step");
+  assert.ok(button(paused, "Upload new version"), "the assignee sends it again");
 
   const someoneElse = banner(approvalTask("commenter", info({ status: "changes_requested", paused: true, rounds: [changes] })));
-  assert.ok(!button(someoneElse, "Feedback received"), "only the assignee or an Editor");
-  assert.match(someoneElse, /Waiting on Ann Assignee to mark the feedback received\./);
+  assert.ok(!button(someoneElse, "Upload new version"), "only the assignee or an Editor");
+  assert.match(someoneElse, /Back with Ann Assignee: upload a new version and send round 2\./);
 
   const rejected = banner(
     approvalTask(
@@ -292,7 +296,8 @@ test("changes requested / rejected: paused until the assignee marks it received,
       }),
     ),
   );
-  assert.ok(button(rejected, "Rejection received"));
+  assert.ok(button(rejected, "Upload new version"));
+  assert.ok(!/Rejection received/.test(rejected));
   assert.match(rejected, /Sam Approver rejected this\./);
   assert.match(rejected, /Off brand/);
   assert.match(
@@ -306,10 +311,9 @@ test("changes requested / rejected: paused until the assignee marks it received,
       assigneeId: "me",
     }),
   );
-  assert.ok(button(acknowledged, "Ready for approval"), "after Feedback received it can go again");
-  assert.ok(!button(acknowledged, "Feedback received"));
-  assert.match(acknowledged, /Back with you: send it again with Ready for approval\./);
-  assert.match(acknowledged, /Feedback marked received/, "the history says so");
+  assert.ok(button(acknowledged, "Upload new version"), "marked received (the release on main) reads the same");
+  assert.match(acknowledged, /Back with you: upload a new version and send round 2\./);
+  assert.doesNotMatch(acknowledged, /marked received/, "History no longer says it");
 });
 
 test("approved: the outcome (completed, moved to a section, or more steps) and the history", () => {
@@ -355,8 +359,9 @@ test("approved: the outcome (completed, moved to a section, or more steps) and t
   assert.match(moved, /Moved to Review\. More steps to go\./);
   assert.match(moved, /Send for approval again/, "more steps: it can go round again");
   assert.match(moved, /History · 2 rounds/);
-  assert.match(moved, /Round 1 · Approved/);
-  assert.match(moved, /Round 0 · Withdrawn/);
+  // Batch 47 (note 10): the history is a version timeline — "Round N · vN", then the round's outcome.
+  assert.match(moved, /Round 1 · v1<\/span>(?:<span[^>]*>Current<\/span>)?<span[^>]*data-version-status="">Approved by Sam/);
+  assert.match(moved, /Round 0 · v1<\/span><span[^>]*data-version-status="">Withdrawn/);
   assert.match(moved, /Handed off to Lee Second/);
   assert.match(moved, /I’m away/);
   assert.match(moved, /On approval: move it to Review, don’t complete/);
@@ -481,7 +486,7 @@ test("the Filter editor has an Approval section with Waiting on me first, and ch
   assert.ok(chip);
   assert.equal(chip.label, "Approval: Waiting on me to approve, Waiting for approval");
   assert.deepEqual(chip.remove(), {});
-  assert.equal(approvalFilterLabel(["paused"]), "Approval: Paused (feedback not received yet)");
+  assert.equal(approvalFilterLabel(["paused"]), "Approval: Back with the assignee (not sent again yet)");
 
   const once = toggleApprovalFilter({}, "rejected");
   assert.deepEqual(once.approval, ["rejected"]);

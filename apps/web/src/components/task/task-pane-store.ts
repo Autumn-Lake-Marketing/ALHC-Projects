@@ -99,16 +99,80 @@ export function taskSeed(id: string): TaskSeed | undefined {
 
 const limitPrefetch = createLimiter(3);
 
+// Batch 47 review: the last server copy of each task (a fetch, or a page's server render): its loadedAt and,
+// for a fetch, when this device sent the request. Unlike the cached entry's loadedAt, a live patch never
+// changes it, so it tells "a fresh copy from the server arrived" apart from "a live message changed the
+// copy" (the pane's pending subtasks wait for the first, pending-creates.ts), and `startedAt` tells a copy
+// asked for after a save from one already on its way before it. One object per copy (a stable identity).
+export type PaneFetched = { loadedAt: number; startedAt?: number };
+const fetchedAt = new Map<string, PaneFetched>();
+const fetchedEvents = emitter();
+
+function noteFetched(id: string, loadedAt: number, startedAt?: number) {
+  const held = fetchedAt.get(id);
+  if (held && held.loadedAt === loadedAt) return;
+  fetchedAt.set(id, { loadedAt, startedAt });
+  fetchedEvents.emit();
+}
+
+export function taskPaneFetchedAt(id: string): number | undefined {
+  return fetchedAt.get(id)?.loadedAt;
+}
+
+export function useTaskPaneFetchedAt(id: string): PaneFetched | undefined {
+  return useSyncExternalStore(
+    fetchedEvents.subscribe,
+    () => fetchedAt.get(id),
+    () => undefined,
+  );
+}
+
+// The pane's cache entry, noting every fetch whose own answer became the copy (Opus N1: also the cache
+// observer's refetches and a refresh that joins a fetch already running). Round 3 (Opus F7): the query
+// function runs before the cache stores its answer, so the answer is only noted when the cache reports it
+// stored (its success event). The cache tells its observers in the same flush, so the subtask list draws
+// the new copy and its new token together, never the new token with the old subtasks.
+const answered = new Map<string, PaneFetched>();
+const watchedCaches = new WeakSet<object>();
+
+function watchPaneAnswers(client: ReturnType<typeof getQueryClient>) {
+  const cache = client.getQueryCache();
+  if (watchedCaches.has(cache)) return;
+  watchedCaches.add(cache);
+  cache.subscribe((event) => {
+    if (event.type !== "updated" || event.action.type !== "success") return;
+    const key = event.query.queryKey;
+    if (key.length !== 3 || key[0] !== queryKeys.task("")[0] || key[1] !== "task" || typeof key[2] !== "string") return;
+    const id = key[2];
+    const answer = answered.get(id);
+    const data = event.query.state.data as { loadedAt?: number } | undefined;
+    if (!answer || data?.loadedAt !== answer.loadedAt) return;
+    answered.delete(id);
+    noteFetched(id, answer.loadedAt, answer.startedAt);
+  });
+}
+
+function paneQuery(id: string, run?: Parameters<typeof taskPaneQuery>[2]) {
+  const client = getQueryClient();
+  watchPaneAnswers(client);
+  return taskPaneQuery(client, id, run, (loadedAt, startedAt) => {
+    answered.set(id, { loadedAt, startedAt });
+  });
+}
+
 // A page's server render of the open task (cold link, or the refresh after a write).
 export function primeTaskPane(id: string, payload: TaskPanePayload) {
-  storePanePayload(getQueryClient(), id, payload);
+  const client = getQueryClient();
+  storePanePayload(client, id, payload);
+  if (readStamped<TaskDetail | null>(client, queryKeys.task(id))?.loadedAt === payload.loadedAt) noteFetched(id, payload.loadedAt);
 }
 
 function load(id: string, viaQueue: boolean): Promise<void> {
   const client = getQueryClient();
+  const run = (fetchPayload: () => Promise<TaskPanePayload>) => (viaQueue ? limitPrefetch(fetchPayload) : fetchPayload());
   return client
     .fetchQuery({
-      ...taskPaneQuery(client, id, viaQueue ? limitPrefetch : undefined),
+      ...paneQuery(id, run),
       // Opens and refreshes always ask (the freshness rules are checked by the callers).
       staleTime: 0,
     })
@@ -227,7 +291,7 @@ if (typeof window !== "undefined") {
 }
 
 export function useTaskPaneDetail(id: string | null): PaneDetail | undefined {
-  return useCacheEntry<PaneDetail>(id ? ({ ...taskPaneQuery(getQueryClient(), id), staleTime: REVALIDATE_MS } as EntryOptions) : null);
+  return useCacheEntry<PaneDetail>(id ? ({ ...paneQuery(id), staleTime: REVALIDATE_MS } as EntryOptions) : null);
 }
 
 export function useTaskPaneContext(): TaskPaneContext | null {

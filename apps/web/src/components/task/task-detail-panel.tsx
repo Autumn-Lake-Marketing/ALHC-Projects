@@ -28,6 +28,8 @@ import { approvalTrack, type TrackRole, type TrackStep } from "@alhc/core/approv
 import { ApprovalTrackCard, TrackRail } from "./approval-track";
 import { TaskReviewSection, outsideBlockId } from "./review-blocks";
 import { TaskReviewTab } from "./task-review-tab";
+import { useReviewFocusListener, type ReviewFocus } from "./review-focus";
+import { FilePreviewOverlay } from "@/components/file-preview-overlay";
 import { useApprovalActionListener } from "./approval-action";
 import { BlockersHover } from "./blockers-popover";
 import { TaskActivity, TaskPaneFooter } from "./task-activity";
@@ -54,6 +56,7 @@ import { SCROLL_AREA } from "@/components/shell/shell-frame";
 import { MentionTextarea } from "./mention-textarea";
 import { TaskTitleText, titleHasChips, usePeopleDirectory } from "./title-text";
 import { titleAssetsFor } from "@alhc/core/title-assets";
+import { DECIDE_MODE_LABELS, showDecideMode } from "@alhc/core/approval-summary";
 
 export function TaskDetailPanel({
   task,
@@ -233,8 +236,8 @@ export function TaskDetailPanel({
                 ? "Approved · an approver completes it"
                 : "Approved · the approver completes it"}
           </button>
-        ) : completeMode === "ready" && canActOnApproval(task, memberId) && !task.approval?.paused ? (
-          // Nov 4 notes (batch 27, 161): not while paused — the Approval row's "Feedback received" comes first.
+        ) : completeMode === "ready" && canActOnApproval(task, memberId) ? (
+          // Dec 3 batch 47 (note 11): after changes too — there's no "Feedback received" step before sending.
           <button
             type="button"
             data-complete-mode="ready"
@@ -566,9 +569,36 @@ function PaneBody({
   // The tab follows the task: another task opens on Task.
   const [tabState, setTabState] = useState<{ taskId: string; tab: PaneTab }>({ taskId: task.id, tab: "task" });
   const tab: PaneTab = tabState.taskId === task.id ? (tabState.tab === "review" && !track ? "task" : tabState.tab) : "task";
-  const setTab = (next: PaneTab) => setTabState({ taskId: task.id, tab: next });
+  const setTab = (next: PaneTab) => {
+    setTabState({ taskId: task.id, tab: next });
+    // A file chip's request is used once: leaving the Review tab forgets it, so coming back (the tab bar, the
+    // track's Done pill) opens the latest round with the viewer's decision, not the old chip's round.
+    if (next !== "review") setReviewFocus(null);
+  };
   const tabIds = useId();
   const fileCount = task.attachments.length + task.attachmentLinks.length;
+
+  // Batch 47 (notes 6a, 9, 10): a file chip asks for this task's Review tab on a file (its round, the
+  // comment or pin it's about). A task without a Review tab (no approval, no outside review) shows the file
+  // in the preview overlay instead.
+  const notify = useNotify();
+  const [reviewFocus, setReviewFocus] = useState<(ReviewFocus & { seq: number }) | null>(null);
+  const [previewFile, setPreviewFile] = useState<string | null>(null);
+  const focusSeq = useRef(0);
+  useReviewFocusListener(task.id, (focus) => {
+    if (track) {
+      focusSeq.current += 1;
+      setTab("review");
+      setReviewFocus({ ...focus, seq: focusSeq.current });
+      requestAnimationFrame(() => requestAnimationFrame(() => document.getElementById(`${tabIds}-review`)?.focus({ preventScroll: true })));
+    } else if (focus.attachmentId && task.attachments.some((a) => a.id === focus.attachmentId)) {
+      setPreviewFile(focus.attachmentId);
+    } else {
+      notify("That file isn’t on the task any more");
+    }
+  });
+  const previewFiles = task.attachments.map((a) => ({ id: a.id, fileName: a.fileName, contentType: a.contentType, sizeBytes: a.sizeBytes }));
+  const previewIndex = previewFile ? previewFiles.findIndex((f) => f.id === previewFile) : -1;
 
   function goToStep(role: TrackRole) {
     if (role === "done") {
@@ -594,7 +624,8 @@ function PaneBody({
         : "Completes the task automatically";
   })();
   const extras = {
-    modeLabel: info ? (info.mode === "all" ? "Everyone must approve" : "Any one can approve") : null,
+    // Dec 3 batch 47 (note 2): "how they decide" only means something with two or more approvers.
+    modeLabel: info && showDecideMode(info.approverIds.length) ? DECIDE_MODE_LABELS[info.mode] : null,
     afterLabel,
     jumpLabel: (step: TrackStep) => {
       if (step.role === "team") {
@@ -702,9 +733,29 @@ function PaneBody({
       {track && !threeColumns ? <ApprovalTrackCard track={track} profiles={profiles} onStep={goToStep} extras={extras} /> : null}
       {tabBar}
       <div id={`${tabIds}-panel`} role="tabpanel" aria-labelledby={`${tabIds}-${tab}`} data-card-panel={tab}>
-        {tab === "task" ? taskTab : tab === "files" ? filesTab : <TaskReviewTab task={task} profiles={profiles} memberId={memberId} onGoToStep={goToStep} />}
+        {tab === "task" ? (
+          taskTab
+        ) : tab === "files" ? (
+          filesTab
+        ) : (
+          <TaskReviewTab
+            task={task}
+            profiles={profiles}
+            memberId={memberId}
+            onGoToStep={goToStep}
+            focus={reviewFocus?.taskId === task.id ? reviewFocus : null}
+          />
+        )}
       </div>
       {tab !== "task" && !threeColumns ? <div className="mt-8 border-t border-zinc-100 pt-2">{activity}</div> : null}
+      {previewIndex >= 0 ? (
+        <FilePreviewOverlay
+          files={previewFiles}
+          index={previewIndex}
+          onIndex={(i) => setPreviewFile(previewFiles[i]?.id ?? null)}
+          onClose={() => setPreviewFile(null)}
+        />
+      ) : null}
     </>
   );
 
@@ -751,10 +802,16 @@ function PaneTitle({ task, canEdit, completed, profiles }: { task: TaskDetail; c
   const directory = usePeopleDirectory();
   const people = directory.length ? directory : profiles.map((p) => ({ id: p.id, name: displayName(p), email: p.email }));
   // Nov 5 note 166: the files the name can chip — the one(s) its description ties it to by id (a subtask
-  // made from feedback on a file), then its own files by name.
+  // made from feedback on a file), then its own files by name. Batch 47 (note 9): a chip opens the file in
+  // the Review tab of the task that holds it — a feedback subtask's file is its parent's.
   const assets = useMemo(
-    () => titleAssetsFor(task.notes, task.attachments.map((a) => ({ id: a.id, name: a.fileName, contentType: a.contentType }))),
-    [task.notes, task.attachments],
+    () =>
+      titleAssetsFor(
+        task.notes,
+        task.attachments.map((a) => ({ id: a.id, name: a.fileName, contentType: a.contentType, taskId: task.id })),
+        task.parentTaskId ?? task.id,
+      ),
+    [task.notes, task.attachments, task.id, task.parentTaskId],
   );
   const tone = completed ? "text-zinc-500" : "text-zinc-900";
   const text = "text-2xl font-semibold leading-tight tracking-tight";
@@ -789,7 +846,7 @@ function PaneTitle({ task, canEdit, completed, profiles }: { task: TaskDetail; c
           id="task-title"
           data-title-display=""
           onClick={(e) => {
-            if ((e.target as HTMLElement).closest("a")) return;
+            if ((e.target as HTMLElement).closest("a, [data-file-chip]")) return;
             setDraft(title);
           }}
           className={`min-w-0 flex-1 cursor-text break-words rounded-md border border-transparent px-2 py-1 hover:border-zinc-200 ${text} ${tone}`}

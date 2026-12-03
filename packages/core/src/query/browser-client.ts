@@ -1,4 +1,5 @@
 import { isServer, type QueryClient } from "@tanstack/query-core";
+import { clearAttachmentLinks } from "./attachment-links";
 import { createAlhcQueryClient } from "./client";
 
 // Nov 4 notes, batch 28 (M4): one client data cache per browser tab and signed-in person. Stores call this
@@ -15,6 +16,8 @@ export function getQueryClient(memberId?: string): QueryClient {
   if (client && memberId !== undefined && owner !== null && owner !== memberId) {
     client.clear();
     client = null;
+    // Batch 47 (note 17): signed file links are the person's own too.
+    clearAttachmentLinks();
   }
   if (!client) client = createAlhcQueryClient();
   if (memberId !== undefined) owner = memberId;
