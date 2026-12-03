@@ -3,6 +3,7 @@
 // feedback (a note on that file), Submit waits until every file is reviewed, and the answer is derived
 // (all approved → Approve; any feedback → Request changes). The decision goes through decide_approval
 // (approver only, Commenter+, pending only), with each file's outcome written into its note.
+import type { ApproverPinInput } from "./api/approvals/model";
 import type { CommentRefs } from "./api/comments/model";
 import type { ApprovalRound, TaskAttachment, TaskMembership } from "./api/task-pane/model";
 import { fieldChips, repeatedSharedFieldIds, type FieldChip, type FieldDef, type FieldType } from "./fields";
@@ -191,4 +192,160 @@ export function parseStoredReview(raw: string | null): { files: FileReviews; ove
   } catch {
     return { files: {}, overall: "" };
   }
+}
+
+// --- Dec 3 batch 47 (Avi's notes 5 and 8): one decision panel ---------------------------------------------
+// The team approver no longer approves file by file. One decision (Approve or Request changes), one optional
+// message (the note to the assignee), and comments on a file are pins on that file (a point on an image or a
+// PDF page, a moment of a video). The pins are saved with the decision (submit_approval_review); the note keeps
+// the same "✓ / ✗ name: …" lines older rounds have, so the pills, chips, and history read it as before:
+// Approve lists every file as approved; Request changes lists only the files with pins (their comments joined).
+
+export type PanelChoice = "approved" | "changes_requested";
+
+export type DraftPin = {
+  key: string;
+  attachmentId: string;
+  page: number | null;
+  x: number | null;
+  y: number | null;
+  time: number | null;
+  body: string;
+};
+
+export type ApproverDraft = { v: 2; choice: PanelChoice | null; message: string; pins: DraftPin[] };
+
+export const EMPTY_DRAFT: ApproverDraft = { v: 2, choice: null, message: "", pins: [] };
+export const MAX_PANEL_MESSAGE = 1000;
+export const MAX_DRAFT_PIN_TEXT = 1000;
+export const MAX_DRAFT_PINS = 50;
+
+const oneLine = (text: string) => text.replace(/\s*[\r\n]+\s*/g, " ").trim();
+
+function cutNote(text: string): string {
+  return text.length > MAX_DECISION_NOTE ? `${text.slice(0, MAX_DECISION_NOTE - 1)}…` : text;
+}
+
+// The decision's note (what decide_approval keeps and the pills read).
+export function approverPanelNote(assets: readonly ReviewFile[], choice: PanelChoice, pins: readonly DraftPin[], message: string): string {
+  const lines =
+    choice === "approved"
+      ? assets.map((a) => `✓ ${a.name}: approved`)
+      : assets.flatMap((a) => {
+          const bodies = pins.filter((p) => p.attachmentId === a.id).map((p) => oneLine(p.body)).filter(Boolean);
+          return bodies.length ? [`✗ ${a.name}: ${bodies.join(" · ")}`] : [];
+        });
+  return cutNote([lines.join("\n"), message.trim()].filter(Boolean).join("\n\n"));
+}
+
+// Why Submit can't go yet (null = it can).
+export function approverPanelProblem(assets: readonly ReviewFile[], draft: ApproverDraft): string | null {
+  if (assets.length === 0) return "The files of this review aren’t available any more.";
+  const blank = draft.pins.findIndex((p) => !p.body.trim());
+  if (blank >= 0) return `Pin ${blank + 1} has no comment yet. Write one, or remove the pin.`;
+  if (!draft.choice) return "Choose Approve or Request changes.";
+  if (draft.choice === "changes_requested" && !draft.message.trim() && draft.pins.length === 0) {
+    return "Say what needs to change, or pin a comment on a file.";
+  }
+  return null;
+}
+
+const countOf = (n: number, one: string) => `${n} ${n === 1 ? one : `${one}s`}`;
+
+// The confirm before sending.
+export function approverPanelConfirm(assets: readonly ReviewFile[], draft: ApproverDraft): { title: string; message: string; confirmLabel: string } {
+  const pinnedFiles = new Set(draft.pins.map((p) => p.attachmentId)).size;
+  const hasMessage = draft.message.trim().length > 0;
+  if (draft.choice === "approved") {
+    const title = assets.length === 1 ? "Approve this file?" : `Approve all ${assets.length} files?`;
+    const extra = draft.pins.length
+      ? ` Your ${countOf(draft.pins.length, "comment")} ${draft.pins.length === 1 ? "goes" : "go"} with it as notes.`
+      : "";
+    return { title, message: `The assignee is told it’s approved.${extra}`, confirmLabel: "Approve" };
+  }
+  const parts: string[] = [];
+  if (draft.pins.length) parts.push(`${countOf(draft.pins.length, "comment")} on ${countOf(pinnedFiles, "file")}`);
+  if (hasMessage) parts.push(parts.length ? "a message" : "your message");
+  return {
+    title: "Request changes?",
+    message: `It goes back to the assignee with ${parts.join(" and ") || "your message"}.`,
+    confirmLabel: "Request changes",
+  };
+}
+
+const finite = (x: unknown) => (typeof x === "number" && Number.isFinite(x) ? x : null);
+
+// The panel's draft, kept in this browser per request. Older drafts (approve each file, a note per file, a
+// note for the assignee) move into the message; per-file approvals are dropped (Approve covers every file).
+export function parseStoredDraft(raw: string | null, assets: readonly Pick<ReviewFile, "id" | "name">[]): ApproverDraft {
+  let value: unknown;
+  try {
+    value = raw ? JSON.parse(raw) : null;
+  } catch {
+    return EMPTY_DRAFT;
+  }
+  if (!value || typeof value !== "object") return EMPTY_DRAFT;
+  const v = value as Record<string, unknown>;
+  if (v.v === 2) {
+    const choice = v.choice === "approved" || v.choice === "changes_requested" ? v.choice : null;
+    const message = typeof v.message === "string" ? v.message.slice(0, MAX_PANEL_MESSAGE) : "";
+    const ids = new Set(assets.map((a) => a.id));
+    const pins: DraftPin[] = [];
+    for (const item of Array.isArray(v.pins) ? v.pins : []) {
+      const p = (item ?? {}) as Record<string, unknown>;
+      if (typeof p.key !== "string" || typeof p.attachmentId !== "string" || !ids.has(p.attachmentId)) continue;
+      const x = finite(p.x);
+      const y = finite(p.y);
+      const time = finite(p.time);
+      if ((x === null) !== (y === null) || (x === null && time === null)) continue;
+      const body = typeof p.body === "string" ? p.body.slice(0, MAX_DRAFT_PIN_TEXT) : "";
+      pins.push({ key: p.key, attachmentId: p.attachmentId, page: finite(p.page), x, y, time, body });
+      if (pins.length >= MAX_DRAFT_PINS) break;
+    }
+    return { v: 2, choice, message, pins };
+  }
+  const old = parseStoredReview(raw);
+  const notes = assets.flatMap((a) => {
+    const note = old.files[a.id]?.note.trim();
+    return note ? [`${a.name}: ${note}`] : [];
+  });
+  const message = [old.overall.trim(), ...notes].filter(Boolean).join("\n").slice(0, MAX_PANEL_MESSAGE);
+  return { ...EMPTY_DRAFT, message };
+}
+
+// A pin dropped on the file: the first one also picks Request changes when nothing is chosen yet.
+export function addDraftPin(draft: ApproverDraft, pin: DraftPin): ApproverDraft {
+  if (draft.pins.length >= MAX_DRAFT_PINS) return draft;
+  return { ...draft, choice: draft.choice ?? "changes_requested", pins: [...draft.pins, pin] };
+}
+
+export function editDraftPin(draft: ApproverDraft, key: string, body: string): ApproverDraft {
+  return { ...draft, pins: draft.pins.map((p) => (p.key === key ? { ...p, body: body.slice(0, MAX_DRAFT_PIN_TEXT) } : p)) };
+}
+
+export function removeDraftPin(draft: ApproverDraft, key: string): ApproverDraft {
+  return { ...draft, pins: draft.pins.filter((p) => p.key !== key) };
+}
+
+// A pin's number: its place among all the draft's pins (the order they're saved and numbered in).
+export function draftPinNumber(draft: Pick<ApproverDraft, "pins">, key: string): number {
+  return draft.pins.findIndex((p) => p.key === key) + 1;
+}
+
+export function draftPinsToInput(pins: readonly DraftPin[]): ApproverPinInput[] {
+  return pins.map((p) => ({ attachmentId: p.attachmentId, page: p.page, x: p.x, y: p.y, time: p.time, body: p.body.trim() }));
+}
+
+// Note 6b: whoever sent the open round for approval can't decide on it (the database refuses too).
+export function sentByViewer(round: { status: string; sentBy: string | null } | null | undefined, memberId: string): boolean {
+  return Boolean(round && round.status === "pending" && round.sentBy === memberId);
+}
+
+// The viewer's open request on the latest round, unless they sent that round.
+export function viewerOpenRequest<R extends { approverId: string; status: string }>(
+  round: { status: string; sentBy: string | null; requests: readonly R[] } | null | undefined,
+  memberId: string,
+): R | null {
+  if (!round || round.status !== "pending" || round.sentBy === memberId) return null;
+  return round.requests.find((r) => r.approverId === memberId && r.status === "pending") ?? null;
 }
