@@ -31,6 +31,11 @@ test("date-only due dates count back from 9:00 AM in the person's zone", () => {
   assert.equal(reminderFireAt({ dueOn: "2026-07-01", dueAt: null }, 0, "America/New_York"), "2026-07-01T13:00:00.000Z");
   assert.equal(reminderFireAt({ dueOn: "2026-12-10", dueAt: null }, 0, "Not/AZone"), "2026-12-10T09:00:00.000Z");
   assert.equal(reminderFireAt({ dueOn: null, dueAt: null }, 0, "UTC"), null);
+  // Review F11: date-only reminders stay at 9:00 local across a clock change (same vectors as zz68).
+  assert.equal(reminderFireAt({ dueOn: "2026-03-09", dueAt: null }, 1440, "America/New_York"), "2026-03-08T13:00:00.000Z");
+  assert.equal(reminderFireAt({ dueOn: "2026-03-09", dueAt: null }, 2880, "America/New_York"), "2026-03-07T14:00:00.000Z");
+  assert.equal(reminderFireAt({ dueOn: "2026-11-02", dueAt: null }, 1440, "America/New_York"), "2026-11-01T14:00:00.000Z");
+  assert.equal(reminderFireAt({ dueOn: "2026-03-09", dueAt: null }, 1500, "America/New_York"), "2026-03-08T12:00:00.000Z");
 });
 
 test("labels and the summary", () => {

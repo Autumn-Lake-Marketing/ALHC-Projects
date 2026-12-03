@@ -51,6 +51,12 @@ begin
   assert public.task_reminder_fire_at('2026-12-10', null, 1440, 'Asia/Jerusalem') = '2026-12-09 07:00+00', 'a day before';
   assert public.task_reminder_fire_at('2026-12-10', null, 15, 'America/New_York') = '2026-12-10 13:45+00', 'New York';
   assert public.task_reminder_fire_at('2026-12-10', null, 0, 'Not/AZone') = '2026-12-10 09:00+00', 'bad zone = UTC';
+  -- Review F11: across a clock change a date-only reminder still fires at 9:00 local (New York, Mar 8 2026 springs
+  -- forward; Nov 1 2026 falls back).
+  assert public.task_reminder_fire_at('2026-03-09', null, 1440, 'America/New_York') = '2026-03-08 13:00+00', 'spring forward: 9:00 EDT';
+  assert public.task_reminder_fire_at('2026-03-09', null, 2880, 'America/New_York') = '2026-03-07 14:00+00', '2 days: 9:00 EST';
+  assert public.task_reminder_fire_at('2026-11-02', null, 1440, 'America/New_York') = '2026-11-01 14:00+00', 'fall back: 9:00 EST';
+  assert public.task_reminder_fire_at('2026-03-09', null, 1500, 'America/New_York') = '2026-03-08 12:00+00', '1 day 1 hour: 8:00 EDT';
   assert public.task_reminder_fire_at(null, null, 0, 'UTC') is null, 'no due date';
 end $$;
 

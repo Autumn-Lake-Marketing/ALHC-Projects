@@ -96,13 +96,19 @@ export function reminderFireAt(
     return Number.isNaN(at) ? null : new Date(at - offsetMs).toISOString();
   }
   if (!due.dueOn) return null;
-  let nine: string;
+  // Date-only: count back on the local calendar and wall clock (whole days, then the rest), so "1 day before"
+  // is 9:00 AM the day before even across a clock change (review F11; task_reminder_fire_at does the same).
+  const [y, m, d] = due.dueOn.split("-").map(Number);
+  const [h, mi] = DATE_ONLY_REMINDER_TIME.split(":").map(Number);
+  if (![y, m, d].every(Number.isFinite)) return null;
+  const local = new Date(Date.UTC(y, m - 1, d - Math.floor(offsetMinutes / 1440), h, mi - (offsetMinutes % 1440)));
+  const day = local.toISOString().slice(0, 10);
+  const hhmm = local.toISOString().slice(11, 16);
   try {
-    nine = zonedInstant(due.dueOn, DATE_ONLY_REMINDER_TIME, zone);
+    return zonedInstant(day, hhmm, zone);
   } catch {
-    nine = zonedInstant(due.dueOn, DATE_ONLY_REMINDER_TIME, "UTC");
+    return zonedInstant(day, hhmm, "UTC");
   }
-  return new Date(Date.parse(nine) - offsetMs).toISOString();
 }
 
 // task_pane_rows' "reminders" (or set_task_reminders' answer) → TaskReminder[].

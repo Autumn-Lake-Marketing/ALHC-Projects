@@ -264,8 +264,9 @@ select public.alhc_revoke_anon_grants(array['task_reminder_deliveries']);
 select public.alhc_revoke_client_truncate(array['task_reminder_deliveries']);
 revoke all on public.task_reminder_deliveries from authenticated;
 
--- When a reminder fires: a timed due date minus the offset; a date-only one counts back from 9:00 AM in the zone.
--- Mirrored by reminderFireAt() in @alhc/core/task-reminders.
+-- When a reminder fires: a timed due date minus the offset; a date-only one counts back from 9:00 AM in the zone
+-- in local time — whole days first, then the rest on the wall clock — so "1 day before" is 9:00 AM the day
+-- before even across a clock change. Mirrored by reminderFireAt() in @alhc/core/task-reminders.
 create or replace function public.task_reminder_fire_at(due_on date, due_at timestamptz, offset_minutes integer, zone text)
 returns timestamptz
 language sql
@@ -275,7 +276,8 @@ as $$
   select case
     when due_at is not null then due_at - make_interval(mins => offset_minutes)
     when due_on is not null then
-      ((due_on + time '09:00') at time zone public.safe_timezone(zone)) - make_interval(mins => offset_minutes)
+      ((due_on - (offset_minutes / 1440)) + time '09:00' - make_interval(mins => offset_minutes % 1440))
+        at time zone public.safe_timezone(zone)
   end;
 $$;
 
