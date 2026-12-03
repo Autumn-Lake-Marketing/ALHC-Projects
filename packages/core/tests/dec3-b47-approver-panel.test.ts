@@ -274,3 +274,21 @@ function approvalTask(rounds: ApprovalRound[]): TrackTask {
     externalReview: null,
   };
 }
+
+test("review round 2 (Opus N2): the '…and N more pins' line is never read as a file's text or the note", () => {
+  const withFile = parseDecisionNote("✗ flyer.png: Bigger logo…\n…and 2 more pins\n\nThanks", ["flyer.png"]);
+  assert.deepEqual(withFile.files, [{ name: "flyer.png", approved: false, text: "Bigger logo…" }]);
+  assert.equal(withFile.overall, "Thanks");
+  const alone = parseDecisionNote("…and 3 more pins\n\nSee the message", ["flyer.png"]);
+  assert.deepEqual(alone.files, []);
+  assert.equal(alone.overall, "See the message");
+  const spread = [
+    pin({ body: "x".repeat(1000) }),
+    pin({ key: "2", attachmentId: "a2", body: "y".repeat(1000) }),
+    pin({ key: "3", attachmentId: "a3", time: 3, x: null, y: null, body: "z".repeat(1000) }),
+  ];
+  const note = approverPanelNote(assets, "changes_requested", spread, "Thanks");
+  const parsed = parseDecisionNote(note, assets.map((a) => a.name));
+  assert.equal(parsed.overall, "Thanks");
+  assert.ok(parsed.files.every((f) => !/more pin/.test(f.text)));
+});
