@@ -230,16 +230,54 @@ function cutNote(text: string): string {
   return text.length > MAX_DECISION_NOTE ? `${text.slice(0, MAX_DECISION_NOTE - 1)}…` : text;
 }
 
-// The decision's note (what decide_approval keeps and the pills read).
+// The shortest a file line is cut to before it's left to the "…and N more" line instead.
+const MIN_CUT_LINE = 24;
+
+// The file lines, cut to fit `budget` characters: whole lines while they fit, then the next one cut short with
+// "…", then "…and N more pins" (or files) for the rest. The full pin text stays in approval_round_pins.
+function fitFileLines(lines: readonly { text: string; count: number }[], budget: number, unit: string): string {
+  const full = lines.map((l) => l.text).join("\n");
+  if (full.length <= budget) return full;
+  const more = (n: number) => (n > 0 ? `…and ${n} more ${n === 1 ? unit : `${unit}s`}` : "");
+  const out: string[] = [];
+  let used = 0;
+  const room = () => budget - used - (out.length ? 1 : 0);
+  for (let i = 0; i < lines.length; i++) {
+    const afterLine = more(lines.slice(i + 1).reduce((n, l) => n + l.count, 0));
+    const tail = afterLine ? afterLine.length + 1 : 0;
+    const line = lines[i].text;
+    if (line.length + tail <= room()) {
+      used += (out.length ? 1 : 0) + line.length;
+      out.push(line);
+      continue;
+    }
+    const cutTo = room() - tail;
+    if (cutTo >= MIN_CUT_LINE) {
+      out.push(`${line.slice(0, cutTo - 1)}…`);
+      if (afterLine) out.push(afterLine);
+    } else {
+      const rest = more(lines.slice(i).reduce((n, l) => n + l.count, 0));
+      if (rest && rest.length <= room()) out.push(rest);
+    }
+    break;
+  }
+  return out.join("\n");
+}
+
+// The decision's note (what decide_approval keeps and the pills read). The approver's message is always kept
+// whole (its own box limits it); only the file lines are cut so the note fits.
 export function approverPanelNote(assets: readonly ReviewFile[], choice: PanelChoice, pins: readonly DraftPin[], message: string): string {
   const lines =
     choice === "approved"
-      ? assets.map((a) => `✓ ${a.name}: approved`)
+      ? assets.map((a) => ({ text: `✓ ${a.name}: approved`, count: 1 }))
       : assets.flatMap((a) => {
           const bodies = pins.filter((p) => p.attachmentId === a.id).map((p) => oneLine(p.body)).filter(Boolean);
-          return bodies.length ? [`✗ ${a.name}: ${bodies.join(" · ")}`] : [];
+          return bodies.length ? [{ text: `✗ ${a.name}: ${bodies.join(" · ")}`, count: bodies.length }] : [];
         });
-  return cutNote([lines.join("\n"), message.trim()].filter(Boolean).join("\n\n"));
+  const text = cutNote(message.trim());
+  const budget = MAX_DECISION_NOTE - (text ? text.length + 2 : 0);
+  const fileLines = budget > 0 ? fitFileLines(lines, budget, choice === "approved" ? "file" : "pin") : "";
+  return [fileLines, text].filter(Boolean).join("\n\n");
 }
 
 // Why Submit can't go yet (null = it can).

@@ -246,13 +246,17 @@ export type TaskApprovalInfo = {
   // Dec 3 batch 47 (note 4): `setBy` = who last chose the outcome (null = an automation, or before batch
   // 47); `canChange` = whether the viewer may change it (approval_followup_changeable: no preset yet, or
   // they're a project Owner, the task's creator, or the one who chose it). Ready for approval shows a
-  // preset read-only to everyone else.
+  // preset read-only to everyone else. `usable` = whether the viewer can send the preset as is
+  // (approval_followup_usable, send_for_approval's rule): false for a "move to a section" preset whose
+  // section left the task's projects or that neither its chooser nor the viewer can carry out (Editor of
+  // its project); such a preset doesn't lock the outcome, so Ready for approval opens the choice.
   followUp?: {
     afterApproval: AfterApproval | null;
     sectionId: string | null;
     reminders: boolean;
     setBy?: string | null;
     canChange?: boolean;
+    usable?: boolean;
   } | null;
   approverIds: string[];
   mode: "any" | "all";

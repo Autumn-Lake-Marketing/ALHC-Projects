@@ -5918,6 +5918,10 @@ export type Database = {
         Args: { target_task: string };
         Returns: boolean;
       };
+      approval_followup_usable: {
+        Args: { target_task: string };
+        Returns: boolean;
+      };
       set_task_approvers: {
         Args: { target_task: string; approvers: string[]; approval_mode?: string; approval_due?: string | null };
         Returns: Json;
