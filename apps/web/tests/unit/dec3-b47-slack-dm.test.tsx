@@ -165,12 +165,50 @@ test("the shortcut makes one task per message and person", async () => {
   const { deps, tasks, said, flush } = fakeDeps();
   const first = shortcut();
   assert.equal((await handleSlackInteractivity(first, headers(first), deps)).status, 200);
+  await flush();
   const second = shortcut();
   assert.equal((await handleSlackInteractivity(second, headers(second), deps)).status, 200, "again, with a new trigger id");
-  assert.equal(tasks.size, 1, "still one task");
   await flush();
+  assert.equal(tasks.size, 1, "still one task");
   assert.match(said[0]!, /Task created in ALHC Projects: https:\/\/app\.example\/projects\/p1\?task=t1/);
   assert.match(said[1]!, /already made a task/);
+});
+
+test("F20: the shortcut answers Slack at once; the permalink and the task come after", async () => {
+  let asked = 0;
+  const { deps, tasks, said, flush } = fakeDeps({
+    permalink: async () => {
+      asked += 1;
+      return null;
+    },
+  });
+  const raw = shortcut();
+  const answer = await handleSlackInteractivity(raw, headers(raw), deps);
+  assert.equal(answer.status, 200);
+  assert.equal(asked, 0, "Slack isn't asked before the answer");
+  assert.equal(tasks.size, 0, "nor is the task made");
+  await flush();
+  assert.equal(asked, 1);
+  assert.equal(tasks.size, 1);
+  assert.match(said[0]!, /Task created/);
+
+  const broken = fakeDeps({
+    createTask: async () => {
+      throw new Error("db down");
+    },
+  });
+  const again = shortcut();
+  assert.equal((await handleSlackInteractivity(again, headers(again), broken.deps)).status, 200);
+  await broken.flush();
+  assert.match(broken.said[0]!, /Something went wrong/, "a failure after the answer still tells the person");
+});
+
+test("F18: the DM drain retries after a failed token read and answers the rest of a run with Slack's own refusal", () => {
+  const src = fs.readFileSync("src/lib/slack-dm.ts", "utf8");
+  assert.doesNotMatch(src, /getSlackBotToken\(ctx\)\.catch\(\(\) => null\)/, "a read error isn't 'not connected'");
+  assert.match(src, /stop = slackDmTokenReadStop\(error\)/);
+  assert.match(src, /if \(kind === "auth" \|\| kind === "scope"\) stop = \{ outcome: kind, errorCode: code, neededScopes \}/);
+  assert.doesNotMatch(src, /token = null;/);
 });
 
 test("the shortcut tells an unlinked person to link first", async () => {
@@ -184,7 +222,7 @@ test("the shortcut tells an unlinked person to link first", async () => {
 
 test("the shortcut passes the first line as the name and the permalink in the notes", async () => {
   let seen: { title: string; notes: string | null } | null = null;
-  const { deps } = fakeDeps({
+  const { deps, flush } = fakeDeps({
     createTask: async (input) => {
       seen = input;
       return { status: "created", task_id: "t1", project_id: "p1" };
@@ -192,6 +230,7 @@ test("the shortcut passes the first line as the name and the permalink in the no
   });
   const raw = shortcut();
   await handleSlackInteractivity(raw, headers(raw), deps);
+  await flush();
   assert.deepEqual(seen, {
     team: "T1",
     user: "U1",
