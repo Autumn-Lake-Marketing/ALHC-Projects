@@ -26,7 +26,14 @@ export function requestPreviewThumbnail(taskId: string | undefined, attachmentId
     .then((body) => {
       const thumb = parseThumbnailResponse(body).get(attachmentId);
       // The route signs it for at least an hour; the next open uses it without asking again.
-      if (thumb) rememberAttachmentLink(attachmentId, "thumb", { url: thumb.url, expiresAt: new Date(startedAt + (LINK_SECONDS - 5) * 1000).toISOString() });
+      if (thumb) {
+        const expires = startedAt + (LINK_SECONDS - 5) * 1000;
+        rememberAttachmentLink(attachmentId, "thumb", {
+          url: thumb.url,
+          expiresAt: new Date(expires).toISOString(),
+          expiresIn: Math.max(0, Math.floor((expires - Date.now()) / 1000)),
+        });
+      }
     })
     .catch(() => undefined);
 }

@@ -9,6 +9,7 @@ import {
   forgetAttachmentLink,
   getAttachmentLink,
   LINK_MARGIN_MS,
+  linkDeadline,
   linkStillGood,
   MAX_LINKS,
   MISSING_TTL_MS,
@@ -28,11 +29,13 @@ test("a link is handed out until its expiry minus the mode's margin, never after
   assert.equal(linkStillGood(entry, "thumb", NOW + 10 * 60_000 - LINK_MARGIN_MS.thumb - 1), true);
   assert.equal(linkStillGood(entry, "thumb", NOW + 10 * 60_000 - LINK_MARGIN_MS.thumb), false, "inside the margin: ask again");
   assert.equal(linkStillGood(entry, "preview", NOW + 9.5 * 60_000), false);
-  // media (a PDF reads ranges for a while after opening): five minutes of margin.
-  assert.equal(LINK_MARGIN_MS.media, 5 * 60_000);
-  assert.equal(linkStillGood(entry, "media", NOW + 4 * 60_000), true);
-  assert.equal(linkStillGood(entry, "media", NOW + 5 * 60_000), false);
-  assert.equal(linkStillGood(entry, "media", NOW + 60 * 60_000), false, "long expired");
+  // media (a PDF keeps reading ranges while it's open): twenty minutes of margin.
+  assert.equal(LINK_MARGIN_MS.media, 20 * 60_000);
+  assert.equal(linkStillGood(entry, "media", NOW), false, "ten minutes left is too little for a PDF");
+  const hour = { link: { url: link.url, expiresAt: iso(NOW + 60 * 60_000) }, at: NOW };
+  assert.equal(linkStillGood(hour, "media", NOW + 40 * 60_000 - 1), true);
+  assert.equal(linkStillGood(hour, "media", NOW + 40 * 60_000), false);
+  assert.equal(linkStillGood(hour, "media", NOW + 61 * 60_000), false, "long expired");
 });
 
 test("a 'none' answer is kept a minute; an unreadable expiry or nothing at all is never good", () => {
@@ -40,6 +43,25 @@ test("a 'none' answer is kept a minute; an unreadable expiry or nothing at all i
   assert.equal(linkStillGood({ link: null, at: NOW }, "thumb", NOW + MISSING_TTL_MS), false);
   assert.equal(linkStillGood({ link: { url: "https://x", expiresAt: "soon" }, at: NOW }, "media", NOW), false);
   assert.equal(linkStillGood(undefined, "media", NOW), false);
+});
+
+test("with expiresIn the link counts on this device's clock: a clock behind the server's never outlives the link", () => {
+  // The server says the link ends at 10:10 (its clock) with 600 s left; this device's clock is 10 minutes behind
+  // (it reads 09:50 when the answer arrives). Without expiresIn it would be handed out until ~10:09 local,
+  // ten minutes after Storage stopped taking it.
+  const behind = NOW - 10 * 60_000;
+  const link = { url: "https://storage.example/a", expiresAt: iso(NOW + 10 * 60_000), expiresIn: 600 };
+  assert.equal(linkDeadline(link, behind), behind + 600_000);
+  assert.equal(linkStillGood({ link, at: behind }, "thumb", behind + 600_000 - LINK_MARGIN_MS.thumb - 1), true);
+  assert.equal(linkStillGood({ link, at: behind }, "thumb", behind + 600_000 - LINK_MARGIN_MS.thumb), false);
+  assert.equal(linkStillGood({ link, at: behind }, "thumb", NOW + 5 * 60_000), false, "past the real expiry on this clock");
+  // A clock ahead of the server's: expiresAt is the earlier one, so it's simply asked again early.
+  const ahead = NOW + 3 * 60_000;
+  assert.equal(linkDeadline(link, ahead), NOW + 10 * 60_000);
+  // Without expiresIn (older answers), or with a bad one, expiresAt alone.
+  assert.equal(linkDeadline({ url: "u", expiresAt: iso(NOW + 60_000) }, behind), NOW + 60_000);
+  assert.equal(linkDeadline({ url: "u", expiresAt: iso(NOW + 60_000), expiresIn: -4 }, behind), NOW + 60_000);
+  assert.ok(Number.isNaN(linkDeadline({ url: "u", expiresAt: "later" }, NOW)));
 });
 
 test("the route path asks for JSON in the given mode", () => {
@@ -104,9 +126,16 @@ test("404 is 'none' (remembered a minute); a failure isn't remembered", async ()
 
   answer = () => json({ error: "boom" }, 500);
   await assert.rejects(getAttachmentLink("f4", "media"));
-  answer = () => json({ url: "https://storage.example/ok", expiresAt: iso(Date.now() + 600_000) });
+  answer = () => json({ url: "https://storage.example/ok", expiresAt: iso(Date.now() + 3_600_000) });
   assert.equal((await getAttachmentLink("f4", "media"))?.url, "https://storage.example/ok");
   assert.equal(calls.length, 3, "the failed answer wasn't kept");
+});
+
+test("expiresIn from the route is kept and used", async () => {
+  answer = () => json({ url: "https://storage.example/short", expiresAt: iso(Date.now() + 3_600_000), expiresIn: 30 });
+  const link = await getAttachmentLink("f-skew", "thumb");
+  assert.equal(link?.expiresIn, 30);
+  assert.equal(peekAttachmentLink("f-skew", "thumb"), undefined, "30 s left is inside the margin, whatever expiresAt says");
 });
 
 test("an answer without a usable link counts as none", async () => {
@@ -146,11 +175,12 @@ test("forgetting one link, and clearing every link for another person", async ()
   forgetAttachmentLink("f7", "media");
   assert.equal(peekAttachmentLink("f7", "media"), undefined);
   await getAttachmentLink("f8", "media");
+  assert.ok(peekAttachmentLink("f8", "media"), "kept before the clear");
   // A request in flight when the person changes doesn't land in the new person's cache.
   let release!: () => void;
   answer = () =>
     new Promise<Response>((resolve) => {
-      release = () => resolve(json({ url: "https://storage.example/theirs", expiresAt: iso(Date.now() + 600_000) }));
+      release = () => resolve(json({ url: "https://storage.example/theirs", expiresAt: iso(Date.now() + 3_600_000) }));
     });
   const pending = getAttachmentLink("f9", "media");
   clearAttachmentLinks();

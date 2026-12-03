@@ -328,6 +328,10 @@ function PdfView({ file, pins, activePin, onPick, onSelectPin, onReady }: ViewPr
   const [failed, setFailed] = useState(false);
   const [firstRatio, setFirstRatio] = useState<number | null>(null);
   const [thumbBroken, setThumbBroken] = useState(false);
+  const readyRef = useRef(onReady);
+  useEffect(() => {
+    readyRef.current = onReady;
+  });
   const key = pdfKey(file);
   const fastSrc = file.fastSrc;
   const thumbSrc = !thumbBroken ? file.thumbSrc : undefined;
@@ -347,7 +351,12 @@ function PdfView({ file, pins, activePin, onPick, onSelectPin, onReady }: ViewPr
         setFirstRatio(base.height / base.width);
         setDoc(loaded);
       })
-      .catch(() => live && setFailed(true));
+      .catch(() => {
+        if (!live) return;
+        setFailed(true);
+        // The Download card is what's shown: the Files preview moves on to fetching the neighbours.
+        readyRef.current?.();
+      });
     return () => {
       live = false;
       release();
