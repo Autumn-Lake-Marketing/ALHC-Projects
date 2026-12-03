@@ -299,7 +299,7 @@ test("10: the history is thumbnails and a version timeline; a point opens its ro
   assert.match(html, /Sent by you · <time/);
   assert.match(html, /“hwo about now”/);
   assert.match(html, /data-role-tag="team"[^>]*>Team approver<\/span><span class="truncate"><span class="font-medium text-zinc-800">Sam<\/span> · Requested changes · 1 note/);
-  assert.match(html, /data-version-acknowledged="">Feedback marked received/, "an old 'feedback received' line reads quietly");
+  assert.doesNotMatch(html, /marked received/, "no 'feedback received' step any more (note 11)");
   assert.doesNotMatch(html, /Stiull no/, "no quoted decision notes in the history");
 });
 

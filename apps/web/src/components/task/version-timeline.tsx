@@ -235,11 +235,7 @@ export function VersionTimeline({
                     </span>
                   ) : null}
                   {p.moreSteps ? <span className="mt-0.5 block text-[11px] text-zinc-500">{p.moreSteps}</span> : null}
-                  {p.acknowledgedAt ? (
-                    <span className="mt-0.5 block text-[11px] text-zinc-400" data-version-acknowledged="">
-                      Feedback marked received · <LocalDay iso={p.acknowledgedAt} />
-                    </span>
-                  ) : null}
+                  {/* Batch 47 (note 11): no "Feedback received" step, so no "marked received" line either. */}
                 </span>
                 <ChevronRight className="size-4 shrink-0 text-zinc-400" aria-hidden />
               </button>

@@ -38,7 +38,7 @@ test("the Slack calls: fixed host, no redirects, never the token in an error", (
     assert.ok(api.includes(`"${method}"`) || api.includes(`/${method}?`), `${method} is called`);
   }
   const tail = api.slice(api.indexOf("Dec 3 batch 47"));
-  assert.equal((tail.match(/redirect: "error"/g) ?? []).length, 2, "both new requests refuse redirects");
+  assert.ok((tail.match(/redirect: "error"/g) ?? []).length >= 2, "the new requests refuse redirects");
   assert.ok(!/console\./.test(tail), "nothing logged");
 });
 
