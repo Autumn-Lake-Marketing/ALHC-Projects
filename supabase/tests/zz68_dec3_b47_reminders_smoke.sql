@@ -175,6 +175,86 @@ begin
 exception when no_data_found then null;
 end $$;
 
+-- 2b. Review: one change at a time per task. set_task_reminders takes the task's lock first (before it removes
+-- anything), and change_task_reminder applies one change under that lock, so two tabs adding at once both keep
+-- theirs (the second waits for the first, then reads the list with the first's reminder in it).
+select set_config('request.jwt.claim.sub', 'a3100680-0000-4000-8000-000000000002', false) is not null as ok \gset
+do $$
+declare
+  t uuid := (select id from b47r_ids where name = 'none');
+  k bigint := hashtextextended('task_reminders:' || (select id from b47r_ids where name = 'none')::text, 0);
+  res jsonb;
+begin
+  assert not exists (select 1 from pg_locks l where l.locktype = 'advisory' and l.pid = pg_backend_pid()
+    and l.objsubid = 1 and l.classid::text::bigint = ((k >> 32) & 4294967295) and l.objid::text::bigint = (k & 4294967295)),
+    'no lock yet';
+  -- An empty list inserts nothing, so only the lock at the start can hold the task.
+  perform public.set_task_reminders(t, '[]');
+  assert exists (select 1 from pg_locks l where l.locktype = 'advisory' and l.pid = pg_backend_pid()
+    and l.objsubid = 1 and l.classid::text::bigint = ((k >> 32) & 4294967295) and l.objid::text::bigint = (k & 4294967295)),
+    'set_task_reminders takes the task''s lock before it changes anything';
+end $$;
+do $$
+declare
+  t uuid := (select id from b47r_ids where name = 'none');
+  k bigint := hashtextextended('task_reminders:' || (select id from b47r_ids where name = 'none')::text, 0);
+  res jsonb;
+begin
+  -- Tab A and tab B each add one, neither sending the other's: both stay.
+  res := public.change_task_reminder(t, 'add', 60, false);
+  assert exists (select 1 from pg_locks l where l.locktype = 'advisory' and l.pid = pg_backend_pid()
+    and l.objsubid = 1 and l.classid::text::bigint = ((k >> 32) & 4294967295) and l.objid::text::bigint = (k & 4294967295)),
+    'change_task_reminder holds the task''s lock';
+  res := public.change_task_reminder(t, 'add', 1440, true);
+  assert jsonb_array_length(res) = 2, 'both adds survive';
+  assert (select array_agg(offset_minutes order by offset_minutes) from public.task_reminders
+    where task_id = t and deleted_at is null) = array[60, 1440], 'both rows live';
+  res := public.change_task_reminder(t, 'add', 60, true);
+  assert jsonb_array_length(res) = 2 and not (res -> 0 ->> 'notify_followers')::boolean, 'adding twice changes nothing';
+  res := public.change_task_reminder(t, 'followers', null, true);
+  assert (select bool_and((e ->> 'notify_followers')::boolean) from jsonb_array_elements(res) e), 'followers for all';
+  res := public.change_task_reminder(t, 'remove', 60);
+  assert jsonb_array_length(res) = 1 and (res -> 0 ->> 'offset_minutes')::int = 1440, 'remove takes only that one';
+  res := public.change_task_reminder(t, 'remove', 5);
+  assert jsonb_array_length(res) = 1, 'removing one that isn''t there changes nothing';
+  begin
+    perform public.change_task_reminder(t, 'add', 50000, false);
+    assert false, 'at most 30 days';
+  exception when check_violation then null;
+  end;
+  begin
+    perform public.change_task_reminder(t, 'replace', 60, false);
+    assert false, 'unknown change';
+  exception when check_violation then null;
+  end;
+  begin
+    perform public.change_task_reminder(t, 'add', 60, null);
+    assert false, 'add needs the followers choice';
+  exception when check_violation then null;
+  end;
+  perform public.set_task_reminders(t, '[]');
+end $$;
+do $$
+begin
+  assert not (select prosecdef from pg_proc where oid = 'public.change_task_reminder(uuid,text,integer,boolean)'::regprocedure),
+    'invoker';
+  assert not has_function_privilege('anon', 'public.change_task_reminder(uuid,text,integer,boolean)', 'execute'), 'not anon';
+end $$;
+select set_config('request.jwt.claim.sub', 'a3100680-0000-4000-8000-000000000003', false) is not null as ok \gset
+do $$
+begin
+  perform public.change_task_reminder((select id from b47r_ids where name = 'timed'), 'add', 30, false);
+  assert false, 'Viewers can''t change them';
+exception when insufficient_privilege then null;
+end $$;
+select set_config('request.jwt.claim.sub', 'a3100680-0000-4000-8000-000000000005', false) is not null as ok \gset
+do $$
+begin
+  perform public.change_task_reminder((select id from b47r_ids where name = 'timed'), 'remove', 60);
+  assert false, 'outsiders get not found';
+exception when no_data_found then null;
+end $$;
+
 -- Complete one task and trash another (as the Owner).
 select set_config('request.jwt.claim.sub', 'a3100680-0000-4000-8000-000000000001', false) is not null as ok \gset
 update public.tasks set completed_at = now() where id = (select id from b47r_ids where name = 'done');

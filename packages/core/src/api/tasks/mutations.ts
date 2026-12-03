@@ -3,7 +3,6 @@
 // own input, writes only through ctx.db (RLS and the RPCs decide), and throws ApiError on any refusal; no
 // Next.js here.
 import {
-  applyReminderChange,
   isReminderChange,
   parseReminders,
   remindersProblem,
@@ -225,17 +224,24 @@ export async function setTaskReminders(
   return parseReminders(result.data);
 }
 
-// One change to a task's reminders, applied to the list as it is now (review F13: never a stale whole list
-// from the browser). Reads with the caller's own access (task_reminders RLS), then set_task_reminders decides.
+// One change to a task's reminders, applied in the database to the list as it is under the task's lock
+// (change_task_reminder: invoker, Editors+ of the task), so two changes at once from two tabs both survive
+// (review F13: never a stale whole list from the browser, nor a read here then a replace).
 export async function changeTaskReminders(ctx: ApiContext, taskId: string, change: ReminderChange): Promise<TaskReminder[]> {
   if (!isReminderChange(change)) throw invalid("Send one reminder change");
-  const current = await ctx.db
-    .from("task_reminders")
-    .select("id, offset_minutes, notify_followers")
-    .eq("task_id", id(taskId, "task"))
-    .is("deleted_at", null);
-  check(current, "Task not found");
-  return setTaskReminders(ctx, taskId, applyReminderChange(parseReminders(current.data), change));
+  if (change.kind !== "followers") {
+    const problem = remindersProblem([{ offsetMinutes: change.offsetMinutes, notifyFollowers: false }]);
+    if (problem) throw invalid(problem);
+  }
+  const result = await ctx.db.rpc("change_task_reminder", {
+    target_task: id(taskId, "task"),
+    change_op: change.kind,
+    ...(change.kind === "followers" ? {} : { change_offset: change.offsetMinutes }),
+    ...(change.kind === "remove" ? {} : { change_followers: change.notifyFollowers }),
+  });
+  if (result.error?.code === "PGRST202") throw invalid("Reminders need this release’s database update");
+  check(result, "Only Editors and above can set reminders");
+  return parseReminders(result.data);
 }
 
 export async function setTaskCompleted(ctx: ApiContext, taskId: string, completed: boolean): Promise<void> {

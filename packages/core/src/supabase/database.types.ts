@@ -7076,6 +7076,10 @@ export type Database = {
         Args: { target_task: string; reminders: Json };
         Returns: Json;
       };
+      change_task_reminder: {
+        Args: { target_task: string; change_op: string; change_offset?: number; change_followers?: boolean };
+        Returns: Json;
+      };
       alhc_reminder_tick: {
         Args: { at?: string };
         Returns: number;
