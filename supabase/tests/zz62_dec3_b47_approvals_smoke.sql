@@ -29,6 +29,8 @@ begin
   assert not has_function_privilege('anon', 'public.approval_followup_changeable(uuid)', 'execute'), 'not anon';
   assert (select prosecdef from pg_proc where oid = 'public.approval_followup_changeable(uuid)'::regprocedure) = false,
     'invoker: about the caller only';
+  assert has_function_privilege('authenticated', 'public.approval_followup_usable(uuid)', 'execute'), 'usable: client call';
+  assert not has_function_privilege('anon', 'public.approval_followup_usable(uuid)', 'execute'), 'usable: not anon';
   assert has_column_privilege('authenticated', 'public.task_approval_settings', 'followup_set_by', 'select'), 'readable';
   assert not has_column_privilege('anon', 'public.task_approval_settings', 'followup_set_by', 'select'), 'nothing for anon';
   assert not has_column_privilege('authenticated', 'public.task_approval_settings', 'followup_set_by', 'update'),
@@ -192,6 +194,7 @@ declare
   pre uuid := (select id from b47a_ids where name = 'pre');
 begin
   assert not public.approval_followup_changeable(pre), 'the assignee may not change it';
+  assert public.approval_followup_usable(pre), 'the preset is usable: its chooser edits P';
   begin
     perform public.send_for_approval(pre, 'v1', '{}', false, 'complete', null);
     raise exception 'the assignee can''t send "complete" over the preset';
@@ -262,6 +265,7 @@ do $$
 begin
   assert not public.approval_followup_changeable((select id from b47a_ids where name = 'pre')), 'not for an outsider';
   assert not public.approval_followup_changeable((select id from b47a_ids where name = 'free')), 'not even without a preset';
+  assert not public.approval_followup_usable((select id from b47a_ids where name = 'pre')), 'usable: no for an outsider';
 end $$;
 
 -- Without a preset, whoever may send picks the outcome (the assignee here).
@@ -271,6 +275,7 @@ declare
   free uuid := (select id from b47a_ids where name = 'free');
 begin
   assert public.approval_followup_changeable(free), 'no preset: the assignee may choose';
+  assert public.approval_followup_usable(free), 'no preset: nothing to carry out';
   perform public.send_for_approval(free, 'v1', '{}', true, 'notify', null);
   assert (select after_approval from public.approval_rounds where task_id = free and round_number = 1) = 'notify', 'their outcome';
 end $$;
@@ -360,6 +365,7 @@ declare
   sub uuid := (select id from b47a_ids where name = 'sub');
 begin
   assert not public.approval_followup_changeable(multi), 'the assignee may not change the preset';
+  assert not public.approval_followup_usable(multi), 'the preset''s move can''t be sent by the assignee (Ready for approval offers Change)';
   begin
     perform public.send_for_approval(multi, 'v1', '{}', true, 'move_section', (select id from b47a_ids where name = 'qdone'));
     raise exception 'a move into Q nobody involved edits is refused';
@@ -371,6 +377,7 @@ begin
 
   -- F2: the subtask can't be moved to a section, so its preset doesn't lock it: the assignee still sends.
   assert not public.approval_followup_changeable(sub), 'the assignee may not change the subtask''s preset';
+  assert not public.approval_followup_usable(sub), 'a subtask''s move preset is never usable';
   begin
     perform public.send_for_approval(sub, 'v1', '{}', true, 'move_section', (select id from b47a_ids where name = 'done'));
     raise exception 'a subtask has no section to move into';
@@ -379,6 +386,39 @@ begin
   perform public.send_for_approval(sub, 'v1', '{}', true, 'notify', null);
   assert (select after_approval from public.approval_rounds where task_id = sub and round_number = 1) = 'notify',
     'the approval subtask went out';
+end $$;
+
+-- Review fix: a "move to a section" preset saved before batch 47 (nobody recorded as its chooser). The
+-- assignee, a Commenter of P, can't send the move, so it doesn't lock the outcome; an Editor of P can.
+reset role;
+update public.task_approval_settings
+set after_approval = 'move_section', after_section_id = (select id from b47a_ids where name = 'done'), followup_set_by = null
+where task_id = (select id from b47a_ids where name = 'free');
+set role authenticated;
+select set_config('request.jwt.claim.sub', 'b4700001-0000-4000-8000-000000000003', false) is not null as ok \gset
+do $$
+declare
+  free uuid := (select id from b47a_ids where name = 'free');
+begin
+  assert public.approval_followup_usable(free), 'an Editor of P can send the old preset''s move';
+  perform public.decide_approval(
+    (select id from public.approval_requests where task_id = free and status = 'pending'), 'changes_requested', 'Redo');
+end $$;
+select set_config('request.jwt.claim.sub', 'b4700001-0000-4000-8000-000000000004', false) is not null as ok \gset
+do $$
+declare
+  free uuid := (select id from b47a_ids where name = 'free');
+begin
+  assert not public.approval_followup_changeable(free), 'the assignee may not change the old preset';
+  assert not public.approval_followup_usable(free), 'but can''t send its move either';
+  begin
+    perform public.send_for_approval(free, 'v2', '{}', true, 'move_section', (select id from b47a_ids where name = 'done'));
+    raise exception 'the old preset''s move is refused for a Commenter';
+  exception when insufficient_privilege then null;
+  end;
+  perform public.send_for_approval(free, 'v2', '{}', false, 'complete', null);
+  assert (select after_approval from public.approval_rounds where task_id = free and round_number = 2) = 'complete',
+    'an unusable preset leaves the outcome to the sender (as approval_followup_usable said)';
 end $$;
 
 reset role;

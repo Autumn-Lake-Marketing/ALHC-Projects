@@ -50,6 +50,30 @@ test("the note: Approve lists every file; Request changes only the pinned ones; 
   assert.ok(long.endsWith("…"));
 });
 
+test("long pins never push the approver's message out of the note", () => {
+  const message = `Please redo it. ${"m".repeat(984)}`;
+  const samefile = [pin({ body: "x".repeat(1000) }), pin({ key: "2", body: "y".repeat(1000) }), pin({ key: "3", body: "z".repeat(1000) })];
+  const one = approverPanelNote(assets, "changes_requested", samefile, message);
+  assert.ok(one.length <= 2000);
+  assert.ok(one.endsWith(`\n\n${message}`), "the whole message is kept, last");
+  assert.ok(one.startsWith("✗ flyer.png: xxx"));
+  const spread = [
+    pin({ body: "x".repeat(1000) }),
+    pin({ key: "2", attachmentId: "a2", body: "y".repeat(1000) }),
+    pin({ key: "3", attachmentId: "a3", time: 3, x: null, y: null, body: "z".repeat(1000) }),
+  ];
+  const three = approverPanelNote(assets, "changes_requested", spread, message);
+  assert.ok(three.length <= 2000);
+  assert.ok(three.endsWith(`\n\n${message}`));
+  assert.match(three, /…and 2 more pins\n\n/);
+  const full = approverPanelNote(assets, "changes_requested", spread, "Thanks");
+  assert.ok(full.length <= 2000);
+  assert.ok(full.endsWith("\n\nThanks"));
+  assert.match(full, /…and 1 more pin\n\nThanks$/);
+  const maxMessage = "w".repeat(1000);
+  assert.ok(approverPanelNote(assets, "changes_requested", spread, maxMessage).endsWith(maxMessage));
+});
+
 test("the note reads back as the same pills and chips older rounds have", () => {
   const pins = [pin({ key: "1", body: "Bigger logo" }), pin({ key: "2", body: "Wrong blue" })];
   const note = approverPanelNote(assets, "changes_requested", pins, "See the pins");

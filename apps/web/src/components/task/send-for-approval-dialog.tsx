@@ -66,6 +66,12 @@ export function presetSectionUnusable(planned: string | null, presetSectionName:
   return planned === "move_section" && (isSubtask || !presetSectionName);
 }
 
+// A preset this viewer can't send as is (the server's approval_followup_usable said no). Older data without the
+// answer (undefined) keeps the preset.
+export function presetNotSendable(planned: string | null, usable: boolean | undefined): boolean {
+  return Boolean(planned) && usable === false;
+}
+
 // "Sam", "Sam and Lee", "Sam, Lee, and Kim".
 export function joinNames(names: readonly string[]): string {
   if (names.length <= 1) return names[0] ?? "";
@@ -102,15 +108,24 @@ export function SendForApprovalDialog({
   const presetSectionGone = presetSectionUnusable(planned, presetSectionName, task.isSubtask);
   // Note 4: a preset is shown read-only; only people who may change it get "Change". A preset that can't be
   // carried out doesn't bind anyone (send_for_approval leaves the outcome to the sender then).
-  const canChangePreset = task.approval?.followUp?.canChange !== false || presetSectionGone;
-  const [changing, setChanging] = useState(!planned);
+  // Review fix: the server says whether this viewer can send the preset as is (approval_followup_usable, the
+  // same rule as send_for_approval: e.g. a "move to a section" chosen before batch 47 by nobody recorded, or by
+  // someone no longer an Editor there, can't be sent by a Commenter). It then doesn't lock the outcome: the
+  // choice opens right away, and the preset's move is never sent.
+  const presetUnsendable = presetNotSendable(planned, task.approval?.followUp?.usable);
+  const canChangePreset = task.approval?.followUp?.canChange !== false || presetSectionGone || presetUnsendable;
+  const [changing, setChanging] = useState(!planned || presetUnsendable);
   const usePreset = Boolean(planned) && !changing;
   const [moreSteps, setMoreSteps] = useState(planned ? planned !== "complete" : (latest?.moreSteps ?? false));
   const [choice, setChoice] = useState<AfterApprovalChoice>(
     (planned ?? latest?.afterApproval) === "move_section" ? "move_section" : "notify",
   );
   const [moveSectionId, setMoveSectionId] = useState<string | null>(
-    planned === "move_section" ? (task.approval?.followUp?.sectionId ?? null) : (latest?.moveSectionId ?? null),
+    planned === "move_section"
+      ? presetUnsendable
+        ? null
+        : (task.approval?.followUp?.sectionId ?? null)
+      : (latest?.moveSectionId ?? null),
   );
   const [error, setError] = useState<string | null>(null);
   const [tried, setTried] = useState(false);
@@ -181,6 +196,10 @@ export function SendForApprovalDialog({
     setTried(true);
     setError(null);
     if (problem) return;
+    if (usePreset && presetUnsendable) {
+      setChanging(true);
+      return;
+    }
     // With a preset, exactly what the setup chose (the server accepts its section from anyone who may send).
     const after = afterApprovalOf(draft.moreSteps, draft.choice);
     run(async () => {
@@ -375,6 +394,11 @@ export function SendForApprovalDialog({
         ) : (
         <fieldset className="flex flex-col gap-2" data-when-approved="">
           <legend className="mb-1 text-sm text-zinc-600">{externalReviewer ? "When everyone has approved" : "When it’s approved"}</legend>
+          {presetUnsendable && planned ? (
+            <p className="text-xs text-zinc-500" data-when-approved-unusable="">
+              The setup chose “{followUpText(planned, presetSectionName)}”, but you can’t send that. Pick what happens instead.
+            </p>
+          ) : null}
           <AfterChoice
             name={`${ids}-after`}
             selected={!moreSteps}
