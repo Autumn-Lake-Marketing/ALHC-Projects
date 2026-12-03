@@ -181,7 +181,8 @@ begin
   begin
     perform public.send_for_approval(pre, 'v1', '{}', true, 'notify', null);
     raise exception 'an Editor can''t send another outcome';
-  exception when insufficient_privilege then null;
+  -- (Since S2, the only approver can't send it at all: "You can't approve work you send", note 6b.)
+  exception when insufficient_privilege or check_violation then null;
   end;
 end $$;
 
