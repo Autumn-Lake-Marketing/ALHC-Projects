@@ -8,7 +8,8 @@ import { timeScaleTicks } from "@alhc/core/review-portal";
 // Oct 26 notes (batch 3): one file of a review, in full quality, with its pins. Shared by the public review
 // page (where clicking adds a pin) and the task's Reviews tab (read-only).
 //   * Images: click a point to pin it (x, y from 0 to 1 of the image).
-//   * PDFs: every page drawn by pdf.js (loaded only when a PDF is shown); click a point on a page.
+//   * PDFs: every page drawn by pdf.js (loaded only when a PDF is shown; page 1 first, the rest as they come
+//     into view: batch 47); click a point on a page.
 //   * Videos: the browser's player; "Comment at 0:12" pins the moment; markers under the player seek to
 //     theirs (and so does picking a pin in the list).
 //   * Anything else: a download.
@@ -25,7 +26,19 @@ export type ViewerPin = {
 export type PinPlace = { page?: number | null; x?: number | null; y?: number | null; time?: number | null };
 // `label`: the name to show and read out when the stored name isn't a person's (batch 46: a storage hash);
 // `name` still decides the kind of file.
-export type ViewerFile = { id: string; name: string; label?: string; contentType: string | null; src: string; downloadHref: string };
+// Batch 47 (note 17), PDFs only: `fastSrc` = a signed link straight to Storage (byte ranges: only the parts
+// of the file a page needs are read), tried before `src`; `thumbSrc` = the stored first-page thumbnail,
+// shown until page 1 is drawn.
+export type ViewerFile = {
+  id: string;
+  name: string;
+  label?: string;
+  contentType: string | null;
+  src: string;
+  downloadHref: string;
+  fastSrc?: string;
+  thumbSrc?: string;
+};
 
 const PIN =
   "absolute z-10 flex size-6 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border-2 border-white text-xs font-semibold text-white shadow-md focus-visible:outline-2 focus-visible:outline-accent-500";
@@ -48,6 +61,7 @@ export function ReviewViewer({
   activePin,
   onPick,
   onSelectPin,
+  onReady,
 }: {
   file: ViewerFile;
   pins: ViewerPin[];
@@ -55,10 +69,12 @@ export function ReviewViewer({
   // Set on the review page while feedback can still be given: a click (or "Comment at …") adds a pin.
   onPick?: (place: PinPlace) => void;
   onSelectPin?: (key: string) => void;
+  // Batch 47 (note 17), PDFs: page 1 is drawn (the Files preview then fetches the next files ahead).
+  onReady?: () => void;
 }) {
   const kind = reviewMediaKind(file.name, file.contentType);
   if (kind === "image") return <ImageView file={file} pins={pins} activePin={activePin} onPick={onPick} onSelectPin={onSelectPin} />;
-  if (kind === "pdf") return <PdfView file={file} pins={pins} activePin={activePin} onPick={onPick} onSelectPin={onSelectPin} />;
+  if (kind === "pdf") return <PdfView file={file} pins={pins} activePin={activePin} onPick={onPick} onSelectPin={onSelectPin} onReady={onReady} />;
   if (kind === "video") return <VideoView file={file} pins={pins} activePin={activePin} onPick={onPick} onSelectPin={onSelectPin} />;
   return (
     <div className="flex flex-col items-center gap-3 rounded-lg border border-dashed border-zinc-300 bg-white px-6 py-12 text-center">
@@ -78,6 +94,7 @@ type ViewProps = {
   activePin: string | null;
   onPick?: (place: PinPlace) => void;
   onSelectPin?: (key: string) => void;
+  onReady?: () => void;
 };
 
 function PinMarkers({ pins, activePin, onSelectPin }: Pick<ViewProps, "pins" | "activePin" | "onSelectPin">) {
@@ -124,40 +141,210 @@ function ImageView({ file, pins, activePin, onPick, onSelectPin }: ViewProps) {
 }
 
 // pdf.js, loaded on first use (a big library; only PDFs need it).
-type PdfDocument = { numPages: number; getPage: (n: number) => Promise<PdfPage> };
+//
+// Batch 47 (note 17): a PDF's first page shows as fast as the network allows.
+//   * warmPdf() loads pdf.js and starts ONE worker for the whole tab, ahead of time (the Files page calls it
+//     when it goes idle and when the pointer rests on a PDF); every document shares it, so opening the next
+//     PDF never waits for a new worker, and none is left behind (each document is destroyed when it leaves
+//     the small cache below, never the worker).
+//   * With `fastSrc` (a signed link straight to Storage, which answers byte ranges) pdf.js starts on the file
+//     as soon as its first bytes arrive and asks for the parts page 1 needs (the end of the file, its index,
+//     then page 1's objects) as byte ranges ahead of the rest, which keeps streaming in behind them. How much
+//     that saves depends on the file: when its page dictionaries sit together (files with object streams,
+//     linearized files) page 1 is a few hundred KB; when every page's dictionary sits next to its contents
+//     (Chrome's, Word's, LibreOffice's exports) pdf.js's opening walk to the last page reads most of the file
+//     anyway, and it's about as fast as before. Without `fastSrc` (or if that fails) the whole file is
+//     fetched first, as before.
+//   * Page 1 is drawn first, at the width it's shown (not a fixed 1600 px), and the other pages only once
+//     they're near the screen, one at a time, so page 1 never waits behind page 150.
+//   * `thumbSrc` (the stored first-page thumbnail) is shown in page 1's place until pdf.js has drawn it.
+// Timings go to the browser's performance timeline (alhc:pdf:*) for scripts/perf/pdf-preview-timing.mjs.
+type PdfRenderTask = { promise: Promise<void>; cancel: () => void };
 type PdfPage = {
   getViewport: (o: { scale: number }) => { width: number; height: number };
-  render: (o: { canvasContext: CanvasRenderingContext2D; viewport: { width: number; height: number } }) => { promise: Promise<void> };
+  render: (o: { canvasContext: CanvasRenderingContext2D; viewport: { width: number; height: number } }) => PdfRenderTask;
+  getOperatorList?: () => Promise<unknown>;
 };
+type PdfDocument = { numPages: number; getPage: (n: number) => Promise<PdfPage> };
+type PdfLib = typeof import("pdfjs-dist");
+type OpenPdf = { doc: PdfDocument; destroy: () => void };
 
 export function pdfWorkerUrl(version: string): string {
   return `/pdfjs/pdf.worker.${version}.min.mjs`;
 }
 
-async function loadPdf(src: string): Promise<PdfDocument> {
-  const pdfjs = await import("pdfjs-dist");
-  if (!pdfjs.GlobalWorkerOptions.workerSrc) {
-    // Batch 40 (item 7): the static copy of the worker (scripts/copy-pdf-worker.mjs), named by pdf.js's version.
-    pdfjs.GlobalWorkerOptions.workerSrc = pdfWorkerUrl(pdfjs.version);
+let pdfLib: Promise<{ pdfjs: PdfLib; worker: InstanceType<PdfLib["PDFWorker"]> }> | null = null;
+
+// Loads pdf.js and starts the tab's one worker; cheap to call again (the same promise).
+export function warmPdf(): Promise<{ pdfjs: PdfLib; worker: InstanceType<PdfLib["PDFWorker"]> }> {
+  if (!pdfLib) {
+    pdfLib = import("pdfjs-dist").then((pdfjs) => {
+      if (!pdfjs.GlobalWorkerOptions.workerSrc) {
+        // Batch 40 (item 7): the static copy of the worker (scripts/copy-pdf-worker.mjs), named by pdf.js's version.
+        pdfjs.GlobalWorkerOptions.workerSrc = pdfWorkerUrl(pdfjs.version);
+      }
+      return { pdfjs, worker: new pdfjs.PDFWorker({ name: "alhc-pdf" }) };
+    });
+    pdfLib.catch(() => {
+      pdfLib = null;
+    });
+  }
+  return pdfLib;
+}
+
+// Byte ranges of 256 KB: page 1 of a typical export is one or two of them.
+const RANGE_CHUNK_BYTES = 262_144;
+
+// `stream`: a file being shown streams in whole behind its byte ranges (scrolling on finds the pages there);
+// a file fetched ahead (prefetch) reads only the ranges its first page needs.
+async function openPdf(src: string, fastSrc: string | undefined, stream: boolean): Promise<OpenPdf> {
+  const { pdfjs, worker } = await warmPdf();
+  if (fastSrc) {
+    const task = pdfjs.getDocument({
+      url: fastSrc,
+      worker,
+      isEvalSupported: false,
+      // No background filling of every gap with more range requests once the file is open.
+      disableAutoFetch: true,
+      disableStream: !stream,
+      rangeChunkSize: RANGE_CHUNK_BYTES,
+    });
+    try {
+      const doc = (await task.promise) as unknown as PdfDocument;
+      return { doc, destroy: () => void task.destroy() };
+    } catch {
+      void task.destroy();
+    }
   }
   const response = await fetch(src);
   if (!response.ok) throw new Error(`PDF ${response.status}`);
   const data = new Uint8Array(await response.arrayBuffer());
-  return (await pdfjs.getDocument({ data, isEvalSupported: false }).promise) as unknown as PdfDocument;
+  const task = pdfjs.getDocument({ data, worker, isEvalSupported: false });
+  const doc = (await task.promise) as unknown as PdfDocument;
+  return { doc, destroy: () => void task.destroy() };
 }
 
-function PdfView({ file, pins, activePin, onPick, onSelectPin }: ViewProps) {
+// Open documents by file: the one on screen plus the last few (← / → back is instant). A document nobody
+// shows is kept until KEEP_PDFS newer ones push it out, then destroyed (its pages and canvases go with it).
+export const KEEP_PDFS = 3;
+type CachedPdf = { promise: Promise<OpenPdf>; users: number; usedAt: number };
+const openDocs = new Map<string, CachedPdf>();
+let docClock = 0;
+
+// Which documents to close (pure, for the tests): only ones nobody shows, oldest use first, past `keep`.
+export function idlePdfsToClose(entries: { key: string; users: number; usedAt: number }[], keep = KEEP_PDFS): string[] {
+  const idle = entries.filter((e) => e.users <= 0).sort((a, b) => a.usedAt - b.usedAt);
+  return idle.slice(0, Math.max(0, idle.length - keep)).map((e) => e.key);
+}
+
+function trimPdfs() {
+  const close = idlePdfsToClose([...openDocs.entries()].map(([key, e]) => ({ key, users: e.users, usedAt: e.usedAt })));
+  for (const key of close) {
+    const entry = openDocs.get(key);
+    openDocs.delete(key);
+    entry?.promise.then((open) => open.destroy()).catch(() => undefined);
+  }
+}
+
+function acquirePdf(key: string, src: string, fastSrc: string | undefined, stream = true): { promise: Promise<OpenPdf>; release: () => void } {
+  let entry = openDocs.get(key);
+  if (!entry) {
+    entry = { promise: openPdf(src, fastSrc, stream), users: 0, usedAt: 0 };
+    openDocs.set(key, entry);
+    // A failed open isn't kept: the next try starts over.
+    entry.promise.catch(() => {
+      if (openDocs.get(key) === entry) openDocs.delete(key);
+    });
+  }
+  const held = entry;
+  held.users += 1;
+  held.usedAt = ++docClock;
+  let released = false;
+  return {
+    promise: held.promise,
+    release: () => {
+      if (released) return;
+      released = true;
+      held.users -= 1;
+      held.usedAt = ++docClock;
+      trimPdfs();
+    },
+  };
+}
+
+const pdfKey = (file: Pick<ViewerFile, "id" | "src">) => `${file.id}|${file.src}`;
+
+// Opens a PDF ahead of time and reads its first page (the overlay's next / previous file), so showing it
+// later only draws. Stays in the cache like a document that was shown.
+export function prefetchPdf(file: Pick<ViewerFile, "id" | "src" | "fastSrc">): Promise<void> {
+  const { promise, release } = acquirePdf(pdfKey(file), file.src, file.fastSrc, false);
+  return promise
+    .then(async ({ doc }) => {
+      const page = await doc.getPage(1);
+      await page.getOperatorList?.();
+    })
+    .catch(() => undefined)
+    .finally(release);
+}
+
+function mark(name: string) {
+  try {
+    performance.mark(name);
+  } catch {
+    // The timeline is optional.
+  }
+}
+
+function measure(name: string, start: string, end: string) {
+  try {
+    performance.measure(name, start, end);
+  } catch {
+    // A missing mark (the PDF was closed first) just means no measurement.
+  }
+}
+
+// Draws pages one at a time per document (page 1 first: it asks first).
+const renderQueues = new WeakMap<PdfDocument, Promise<void>>();
+function queueRender(doc: PdfDocument, work: () => Promise<void>): Promise<void> {
+  const next = (renderQueues.get(doc) ?? Promise.resolve()).then(work, work);
+  renderQueues.set(
+    doc,
+    next.catch(() => undefined),
+  );
+  return next;
+}
+
+function PdfView({ file, pins, activePin, onPick, onSelectPin, onReady }: ViewProps) {
   const [doc, setDoc] = useState<PdfDocument | null>(null);
   const [failed, setFailed] = useState(false);
+  const [firstRatio, setFirstRatio] = useState<number | null>(null);
+  const [thumbBroken, setThumbBroken] = useState(false);
+  const key = pdfKey(file);
+  const fastSrc = file.fastSrc;
+  const thumbSrc = !thumbBroken ? file.thumbSrc : undefined;
   useEffect(() => {
     let live = true;
-    loadPdf(file.src)
-      .then((loaded) => live && setDoc(loaded))
+    const opened = `alhc:pdf:open:${file.id}`;
+    mark(opened);
+    const { promise, release } = acquirePdf(key, file.src, fastSrc);
+    promise
+      .then(async ({ doc: loaded }) => {
+        if (!live) return;
+        mark(`alhc:pdf:doc:${file.id}`);
+        // Page 1's shape is every page's until each is measured (no jump as they draw).
+        const first = await loaded.getPage(1);
+        const base = first.getViewport({ scale: 1 });
+        if (!live) return;
+        setFirstRatio(base.height / base.width);
+        setDoc(loaded);
+      })
       .catch(() => live && setFailed(true));
     return () => {
       live = false;
+      release();
     };
-  }, [file.src]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the document is the file (key); a newer link to the same file doesn't reopen it
+  }, [key]);
   if (failed) {
     return (
       <div className="flex flex-col items-center gap-3 rounded-lg border border-dashed border-zinc-300 bg-white px-6 py-12 text-center">
@@ -170,10 +357,25 @@ function PdfView({ file, pins, activePin, onPick, onSelectPin }: ViewProps) {
     );
   }
   if (!doc) {
+    if (!thumbSrc) {
+      return (
+        <p role="status" className="py-12 text-center text-sm text-zinc-500">
+          Loading the PDF…
+        </p>
+      );
+    }
     return (
-      <p role="status" className="py-12 text-center text-sm text-zinc-500">
-        Loading the PDF…
-      </p>
+      <div className="flex flex-col items-center gap-4">
+        <div className="w-full max-w-3xl">
+          <p className="mb-1 text-xs text-zinc-500">Page 1</p>
+          <div className="relative w-full border border-zinc-200 bg-white shadow-sm">
+            <PdfThumb src={thumbSrc} fileId={file.id} onBroken={() => setThumbBroken(true)} />
+          </div>
+        </div>
+        <p role="status" className="text-xs text-zinc-500">
+          Loading the full PDF…
+        </p>
+      </div>
     );
   }
   return (
@@ -183,6 +385,10 @@ function PdfView({ file, pins, activePin, onPick, onSelectPin }: ViewProps) {
           key={page}
           doc={doc}
           page={page}
+          fileId={file.id}
+          defaultRatio={firstRatio}
+          placeholderSrc={page === 1 ? thumbSrc : undefined}
+          onDrawn={page === 1 ? onReady : undefined}
           pins={pins.filter((p) => (p.page ?? 1) === page)}
           activePin={activePin}
           onPick={onPick ? (place) => onPick({ ...place, page }) : undefined}
@@ -194,9 +400,44 @@ function PdfView({ file, pins, activePin, onPick, onSelectPin }: ViewProps) {
   );
 }
 
+function PdfThumb({ src, fileId, onBroken, cover }: { src: string; fileId: string; onBroken: () => void; cover?: boolean }) {
+  const [loaded, setLoaded] = useState(false);
+  return (
+    // eslint-disable-next-line @next/next/no-img-element -- a signed link to the private bucket; next/image can't optimise it
+    <img
+      src={src}
+      alt=""
+      aria-hidden
+      data-pdf-thumb=""
+      data-pdf-thumb-loaded={loaded ? "" : undefined}
+      onLoad={() => {
+        setLoaded(true);
+        mark(`alhc:pdf:thumb:${fileId}`);
+        measure("alhc:pdf:placeholder", `alhc:pdf:open:${fileId}`, `alhc:pdf:thumb:${fileId}`);
+      }}
+      onError={onBroken}
+      draggable={false}
+      className={cover ? "absolute inset-0 block h-full w-full select-none object-contain" : "block h-auto w-full select-none"}
+    />
+  );
+}
+
+// The closest element that scrolls (the overlay's PDF box, the review page's file pane), else the window.
+function scrollParent(el: HTMLElement | null): HTMLElement | null {
+  for (let node = el?.parentElement ?? null; node; node = node.parentElement) {
+    const { overflowY } = getComputedStyle(node);
+    if (overflowY === "auto" || overflowY === "scroll") return node;
+  }
+  return null;
+}
+
 function PdfPageView({
   doc,
   page,
+  fileId,
+  defaultRatio,
+  placeholderSrc,
+  onDrawn,
   pins,
   activePin,
   onPick,
@@ -204,41 +445,94 @@ function PdfPageView({
 }: {
   doc: PdfDocument;
   page: number;
+  fileId: string;
+  defaultRatio: number | null;
+  placeholderSrc?: string;
+  onDrawn?: () => void;
   pins: ViewerPin[];
   activePin: string | null;
   onPick?: (place: PinPlace) => void;
   onSelectPin?: (key: string) => void;
 }) {
+  const boxRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [ratio, setRatio] = useState<number | null>(null);
+  // Page 1 draws at once; the others when they come within a screen or so of view.
+  const [near, setNear] = useState(page === 1);
+  const [drawn, setDrawn] = useState(false);
+  const [thumbBroken, setThumbBroken] = useState(false);
+  const drawnRef = useRef(onDrawn);
   useEffect(() => {
+    drawnRef.current = onDrawn;
+  });
+  useEffect(() => {
+    if (near) return;
+    const box = boxRef.current;
+    if (!box || typeof IntersectionObserver === "undefined") {
+      setNear(true);
+      return;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) {
+          setNear(true);
+          observer.disconnect();
+        }
+      },
+      { root: scrollParent(box), rootMargin: "800px 0px" },
+    );
+    observer.observe(box);
+    return () => observer.disconnect();
+  }, [near]);
+  useEffect(() => {
+    if (!near) return;
     let live = true;
-    (async () => {
+    let task: PdfRenderTask | null = null;
+    void queueRender(doc, async () => {
+      if (!live) return;
       const p = await doc.getPage(page);
       const base = p.getViewport({ scale: 1 });
-      const scale = Math.min(2.5, Math.max(1, 1600 / base.width));
-      const viewport = p.getViewport({ scale });
       const canvas = canvasRef.current;
       if (!canvas || !live) return;
+      // As wide as it's shown, in device pixels (sharp on retina), at most 2.5× the page's own size.
+      const shownWidth = boxRef.current?.clientWidth || 0;
+      const dpr = typeof window === "undefined" ? 1 : window.devicePixelRatio || 1;
+      const scale = shownWidth > 0 ? Math.min(2.5, Math.max(0.5, (shownWidth * dpr) / base.width)) : Math.min(2.5, Math.max(1, 1600 / base.width));
+      const viewport = p.getViewport({ scale });
       canvas.width = Math.floor(viewport.width);
       canvas.height = Math.floor(viewport.height);
       setRatio(viewport.height / viewport.width);
       const context = canvas.getContext("2d");
-      if (context) await p.render({ canvasContext: context, viewport }).promise;
-    })().catch(() => undefined);
+      if (!context) return;
+      task = p.render({ canvasContext: context, viewport });
+      await task.promise;
+      if (!live) return;
+      setDrawn(true);
+      drawnRef.current?.();
+      if (page === 1) {
+        mark(`alhc:pdf:page1:${fileId}`);
+        measure("alhc:pdf:first-page", `alhc:pdf:open:${fileId}`, `alhc:pdf:page1:${fileId}`);
+      }
+    }).catch(() => undefined);
     return () => {
       live = false;
+      task?.cancel();
     };
-  }, [doc, page]);
+  }, [doc, page, near, fileId]);
+  const shownRatio = ratio ?? defaultRatio;
   return (
-    <div className="w-full max-w-3xl">
+    <div className="w-full max-w-3xl" data-pdf-page={page} data-pdf-ready={page === 1 && drawn ? "1" : undefined}>
       <p className="mb-1 text-xs text-zinc-500">Page {page}</p>
       <div
+        ref={boxRef}
         className={`relative w-full border border-zinc-200 bg-white shadow-sm ${onPick ? "cursor-crosshair" : ""}`}
-        style={ratio ? { aspectRatio: `1 / ${ratio}` } : { minHeight: "12rem" }}
+        style={shownRatio ? { aspectRatio: `1 / ${shownRatio}` } : { minHeight: "12rem" }}
         onClick={onPick ? (e) => onPick(placeOf(e)) : undefined}
       >
         <canvas ref={canvasRef} aria-label={`Page ${page}`} className="block h-full w-full" />
+        {placeholderSrc && !drawn && !thumbBroken ? (
+          <PdfThumb src={placeholderSrc} fileId={fileId} cover onBroken={() => setThumbBroken(true)} />
+        ) : null}
         <PinMarkers pins={pins} activePin={activePin} onSelectPin={onSelectPin} />
       </div>
     </div>
