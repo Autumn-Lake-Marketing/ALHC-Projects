@@ -1,0 +1,135 @@
+// Dec 3 batch 47, slice S9 — note 14 (task reminders): the picker in the due date popover, the Inbox card's
+// wording, and the reminder email.
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import { test } from "node:test";
+import type { ReactNode } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
+import { PathnameContext, SearchParamsContext } from "next/dist/shared/lib/hooks-client-context.shared-runtime";
+import { describeInboxItem } from "@/components/inbox/inbox-card";
+import { RemindersEditor } from "@/components/task/task-reminders";
+import { ShellProvider } from "@/components/shell/shell-context";
+import { ToastProvider } from "@/components/toast";
+import { renderEmail } from "@/lib/email";
+import type { OutboxRow } from "@/lib/email-layout";
+import { DEFAULT_SIDEBAR_PREFS } from "@/lib/sidebar-prefs";
+import type { InboxItem } from "@alhc/core/api/inbox/model";
+
+process.env.NEXT_PUBLIC_APP_URL = "https://app.example.com";
+
+const router = { push() {}, replace() {}, refresh() {}, back() {}, forward() {}, prefetch() {} };
+const member = { id: "me", email: "me@example.com", name: "Me", avatarUrl: null };
+const TASK = "0f1e2d3c-4b5a-4968-8776-655443322110";
+
+function render(node: ReactNode) {
+  return renderToStaticMarkup(
+    <AppRouterContext.Provider value={router as never}>
+      <PathnameContext.Provider value="/my-tasks">
+        <SearchParamsContext.Provider value={new URLSearchParams() as never}>
+          <ShellProvider member={member as never} isWorkspaceAdmin={false} workspace={{ name: "ALHC", logoUrl: null }} initialSidebar={DEFAULT_SIDEBAR_PREFS}>
+            <ToastProvider>{node}</ToastProvider>
+          </ShellProvider>
+        </SearchParamsContext.Provider>
+      </PathnameContext.Provider>
+    </AppRouterContext.Provider>,
+  );
+}
+
+test("the picker: presets ticked, customs listed with a remove button, followers", () => {
+  const html = render(
+    <RemindersEditor
+      task={{ id: TASK, dueOn: "2026-12-10", dueAt: null }}
+      saved={[
+        { offsetMinutes: 60, notifyFollowers: true },
+        { offsetMinutes: 180, notifyFollowers: true },
+      ]}
+      canEdit
+    />,
+  );
+  for (const label of ["At due time", "15 minutes before", "1 hour before", "1 day before", "2 days before"]) {
+    assert.ok(html.includes(label), label);
+  }
+  assert.ok(html.includes('aria-label="Remove reminder 3 hours before"'), "custom with a labelled remove");
+  assert.ok(html.includes("Also remind followers"));
+  assert.ok(html.includes("9:00 AM"), "date-only hint");
+  assert.equal((html.match(/checked=""/g) ?? []).length, 2, "1 hour before + followers");
+});
+
+test("the picker: no due date disables it; below Editor no custom row or remove", () => {
+  const noDue = render(<RemindersEditor task={{ id: TASK, dueOn: null, dueAt: null }} saved={[]} canEdit />);
+  assert.ok(noDue.includes("Set a due date to use reminders."));
+  assert.ok(noDue.includes("<fieldset disabled"));
+  const viewer = render(
+    <RemindersEditor task={{ id: TASK, dueOn: "2026-12-10", dueAt: "2026-12-10T20:00:00Z" }} saved={[{ offsetMinutes: 180, notifyFollowers: false }]} canEdit={false} />,
+  );
+  assert.ok(!viewer.includes("Remove reminder"));
+  assert.ok(!viewer.includes(">Add<"));
+});
+
+test("the due date picker shows Reminders under Repeats", () => {
+  const src = fs.readFileSync(new URL("../../src/components/task/task-dates.tsx", import.meta.url), "utf8");
+  assert.match(src, /<TaskRecurrence[^\n]*\/>\n\s*<TaskReminders task=\{task\} \/>/);
+});
+
+test("Inbox card and email say Reminder, never 'Someone notified you'", () => {
+  const item = {
+    id: "i1",
+    kind: "rule",
+    data: { task_reminder: true, due_on: "2026-12-10", offset_minutes: 1440, time_zone: "UTC" },
+    actorId: null,
+    readAt: null,
+    archivedAt: null,
+    bookmarkedAt: null,
+    createdAt: "2026-12-09T09:00:00Z",
+    taskId: TASK,
+    taskTitle: "Spring flyer",
+    parentTitle: null,
+    commentBody: null,
+    message: null,
+    teamMessage: null,
+    statusUpdate: null,
+    project: null,
+    approval: null,
+    emailFrom: null,
+  } as unknown as InboxItem;
+  const described = describeInboxItem(item);
+  assert.equal(described.verb, "Reminder:");
+  assert.equal(described.detail, "Due Thu, Dec 10");
+
+  const row = {
+    id: "00000000-0000-4000-8000-0000000000e1",
+    task_id: null,
+    rule_id: null,
+    to_email: "someone@example.net",
+    template: "custom",
+    subject: null,
+    payload: {
+      kind: "notification",
+      item_kind: "rule",
+      category: "reminder",
+      title: "Spring flyer",
+      path: `/my-tasks?task=${TASK}`,
+      task_id: TASK,
+      data: { task_reminder: true, due_at: "2026-12-10T20:00:00Z", time_zone: "America/New_York" },
+    },
+    status: "sending",
+    attempts: 1,
+    last_error: null,
+    provider_message_id: null,
+    send_after: "2026-12-03T00:00:00Z",
+    sent_at: null,
+    created_at: "2026-12-03T00:00:00Z",
+    updated_at: "2026-12-03T00:00:00Z",
+    deleted_at: null,
+    to_profile_id: "00000000-0000-4000-8000-0000000000p1",
+    comment_id: null,
+    max_attempts: 5,
+    delivery_status: null,
+    delivery_event_at: null,
+    delivery_detail: null,
+  } as unknown as OutboxRow;
+  const email = renderEmail(row);
+  assert.equal(email.subject, "Reminder: “Spring flyer” · Due Thu, Dec 10 at 3:00 PM");
+  assert.ok(!email.html.includes("notified you"));
+});
