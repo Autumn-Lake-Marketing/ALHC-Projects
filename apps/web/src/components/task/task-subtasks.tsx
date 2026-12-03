@@ -100,9 +100,11 @@ export function TaskSubtasks({
   // own task when no copy came (a page refresh wouldn't reach it). The server copy is when the last fetch
   // (or server render) landed: a live patch changes task.subtasks but isn't the server deciding, so it can
   // resolve a pending row (the saved id shows) but never drop one.
-  const paneFetchedAt = useTaskPaneFetchedAt(task.id);
+  // A fetch that went out before the save answered can't drop a saved one (review round 2, Codex F4).
+  const paneFetched = useTaskPaneFetchedAt(task.id);
   const pendingAdds = usePendingCreates(pendingScope, task.subtasks, {
-    serverCopy: paneFetchedAt ?? 0,
+    serverCopy: paneFetched ?? 0,
+    serverCopyStartedAt: paneFetched?.startedAt,
     ask: () => refreshTaskPane(task.id),
   });
   // Oct 27 notes (batch 5): Filter (Hide completed, Assigned to me) and Sort, remembered per person.

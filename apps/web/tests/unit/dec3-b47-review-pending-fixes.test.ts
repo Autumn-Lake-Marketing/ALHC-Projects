@@ -84,7 +84,8 @@ test("B: the pane's fetched-at token moves when a server copy lands, never on a 
 test("B: the subtask list passes the fetched-at token, not the live subtasks array, as its server copy", () => {
   const source = fs.readFileSync("src/components/task/task-subtasks.tsx", "utf8");
   const call = source.match(/usePendingCreates\(pendingScope, task\.subtasks, \{[\s\S]*?\}\);/)?.[0] ?? "";
-  assert.match(call, /serverCopy: paneFetchedAt \?\? 0/);
+  assert.match(call, /serverCopy: paneFetched \?\? 0/);
+  assert.match(call, /serverCopyStartedAt: paneFetched\?\.startedAt/);
   assert.doesNotMatch(call, /serverCopy: task\.subtasks/);
   assert.match(source, /useTaskPaneFetchedAt\(task\.id\)/);
 });
@@ -98,4 +99,65 @@ test("C: signed file links are forgotten when a different person signs in, kept 
   assert.deepEqual(links.peekAttachmentLink("file-1", "thumb"), link, "same person: kept");
   getQueryClient("person-b");
   assert.equal(links.peekAttachmentLink("file-1", "thumb"), undefined, "another person: gone");
+});
+
+test("round 2 (Codex F4): a fetch sent before the save answered can't drop a saved subtask; one sent after can", () => {
+  mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1_000_000 });
+  pending.resetPendingCreatesForTests();
+  let asked = 0;
+  pending.registerPendingAsker(SCOPE, () => {
+    asked += 1;
+  });
+  const hidden: string[] = [];
+  pending.onPendingHidden(SCOPE, (entry) => hidden.push(entry.title));
+  const early = { loadedAt: 400, startedAt: 999_000 };
+  pending.notePendingScope(SCOPE, [], { loadedAt: 300 }, 998_000);
+  pending.addPendingCreate(SCOPE, "New one", undefined, []).settle({ savedId: "s2" });
+  const savedAt = Date.now();
+  mock.timers.tick(pending.PENDING_FIRST_ASK_MS);
+  assert.equal(asked, 1);
+  // The fetch that went out before the save lands now, without the subtask.
+  pending.notePendingScope(SCOPE, [], early, early.startedAt);
+  mock.timers.tick(0);
+  assert.equal(pending.pendingCreatesSnapshot().length, 1, "an early fetch keeps the row");
+  assert.deepEqual(hidden, []);
+  // A fetch sent after the save lands without it: the view hides it.
+  pending.notePendingScope(SCOPE, [], { loadedAt: 500, startedAt: savedAt + 2000 }, savedAt + 2000);
+  mock.timers.tick(0);
+  assert.equal(pending.pendingCreatesSnapshot().length, 0);
+  assert.deepEqual(hidden, ["New one"]);
+});
+
+test("round 2 (Codex F4): the pure rule", () => {
+  const entry = {
+    key: "k",
+    scope: SCOPE,
+    title: "X",
+    known: new Set<string>(),
+    savedId: "s",
+    addedAt: 0,
+    savedAt: 100,
+    askedAt: 200,
+    copyAtAsk: "A",
+    asks: 1,
+  };
+  assert.equal(pending.pendingCreateFate(entry, [], "B", 300, 50), "wait");
+  assert.equal(pending.pendingCreateFate(entry, [], "B", 300, 150), "drop");
+  assert.equal(pending.pendingCreateFate(entry, [], "B", 300), "drop", "no start time: decides as before");
+  assert.equal(pending.pendingCreateFate(entry, [{ id: "s", title: "X" }], "B", 300, 50), "resolved");
+});
+
+test("round 2 (Opus N1): every fetch whose answer wins notes the copy with when it went out", async () => {
+  const { taskPaneQuery } = await import("@alhc/core/query/task-pane");
+  const client = getQueryClient();
+  const noted: [number, number][] = [];
+  const options = taskPaneQuery(client, "task-n1", async () => ({ task: null, context: null, loadedAt: 900 }), (loadedAt, startedAt) =>
+    noted.push([loadedAt, startedAt]),
+  );
+  await client.fetchQuery({ ...options, staleTime: 0 });
+  assert.equal(noted.length, 1);
+  assert.equal(noted[0][0], 900);
+  assert.equal(typeof noted[0][1], "number");
+  // Its gc timer would keep the test process alive.
+  client.removeQueries({ queryKey: queryKeys.task("task-n1") });
 });

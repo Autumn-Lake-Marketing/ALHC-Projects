@@ -99,29 +99,38 @@ export function taskSeed(id: string): TaskSeed | undefined {
 
 const limitPrefetch = createLimiter(3);
 
-// Batch 47 review: when the last server copy of each task (a fetch, or a page's server render) landed,
-// as that copy's loadedAt. Unlike the cached entry's loadedAt, a live patch never changes it, so it tells
-// "a fresh copy from the server arrived" apart from "a live message changed the copy" (the pane's pending
-// subtasks wait for the first, pending-creates.ts).
-const fetchedAt = new Map<string, number>();
+// Batch 47 review: the last server copy of each task (a fetch, or a page's server render): its loadedAt and,
+// for a fetch, when this device sent the request. Unlike the cached entry's loadedAt, a live patch never
+// changes it, so it tells "a fresh copy from the server arrived" apart from "a live message changed the
+// copy" (the pane's pending subtasks wait for the first, pending-creates.ts), and `startedAt` tells a copy
+// asked for after a save from one already on its way before it. One object per copy (a stable identity).
+export type PaneFetched = { loadedAt: number; startedAt?: number };
+const fetchedAt = new Map<string, PaneFetched>();
 const fetchedEvents = emitter();
 
-function noteFetched(id: string, loadedAt: number) {
-  if (fetchedAt.get(id) === loadedAt) return;
-  fetchedAt.set(id, loadedAt);
+function noteFetched(id: string, loadedAt: number, startedAt?: number) {
+  const held = fetchedAt.get(id);
+  if (held && held.loadedAt === loadedAt) return;
+  fetchedAt.set(id, { loadedAt, startedAt });
   fetchedEvents.emit();
 }
 
 export function taskPaneFetchedAt(id: string): number | undefined {
-  return fetchedAt.get(id);
+  return fetchedAt.get(id)?.loadedAt;
 }
 
-export function useTaskPaneFetchedAt(id: string): number | undefined {
+export function useTaskPaneFetchedAt(id: string): PaneFetched | undefined {
   return useSyncExternalStore(
     fetchedEvents.subscribe,
     () => fetchedAt.get(id),
     () => undefined,
   );
+}
+
+// The pane's cache entry, noting every fetch whose own answer became the copy (Opus N1: also the cache
+// observer's refetches and a refresh that joins a fetch already running).
+function paneQuery(id: string, run?: Parameters<typeof taskPaneQuery>[2]) {
+  return taskPaneQuery(getQueryClient(), id, run, (loadedAt, startedAt) => noteFetched(id, loadedAt, startedAt));
 }
 
 // A page's server render of the open task (cold link, or the refresh after a write).
@@ -133,26 +142,15 @@ export function primeTaskPane(id: string, payload: TaskPanePayload) {
 
 function load(id: string, viaQueue: boolean): Promise<void> {
   const client = getQueryClient();
-  // The loadedAt of this fetch's own answer (to tell whether it, or a newer held copy, won).
-  let answeredAt: number | null = null;
-  const run = (fetchPayload: () => Promise<TaskPanePayload>) => {
-    const tracked = () =>
-      fetchPayload().then((payload) => {
-        answeredAt = payload.loadedAt;
-        return payload;
-      });
-    return viaQueue ? limitPrefetch(tracked) : tracked();
-  };
+  const run = (fetchPayload: () => Promise<TaskPanePayload>) => (viaQueue ? limitPrefetch(fetchPayload) : fetchPayload());
   return client
     .fetchQuery({
-      ...taskPaneQuery(client, id, run),
+      ...paneQuery(id, run),
       // Opens and refreshes always ask (the freshness rules are checked by the callers).
       staleTime: 0,
     })
     .then(
-      (data) => {
-        if (answeredAt !== null && data?.loadedAt === answeredAt) noteFetched(id, answeredAt);
-      },
+      () => undefined,
       (error: unknown) => {
         if (error instanceof SignedOutError) {
           window.location.assign(error.location);
@@ -266,7 +264,7 @@ if (typeof window !== "undefined") {
 }
 
 export function useTaskPaneDetail(id: string | null): PaneDetail | undefined {
-  return useCacheEntry<PaneDetail>(id ? ({ ...taskPaneQuery(getQueryClient(), id), staleTime: REVALIDATE_MS } as EntryOptions) : null);
+  return useCacheEntry<PaneDetail>(id ? ({ ...paneQuery(id), staleTime: REVALIDATE_MS } as EntryOptions) : null);
 }
 
 export function useTaskPaneContext(): TaskPaneContext | null {
