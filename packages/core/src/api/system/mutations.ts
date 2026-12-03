@@ -25,6 +25,11 @@ export async function queueScheduledEmails(ctx: ApiContext): Promise<DbAnswer<Js
   return await ctx.db.rpc("alhc_queue_scheduled_emails");
 }
 
+// Due task reminders (alhc_reminder_tick, Dec 3 batch 47; idempotent: each fires once per due value).
+export async function reminderTick(ctx: ApiContext): Promise<DbAnswer<number>> {
+  return await ctx.db.rpc("alhc_reminder_tick");
+}
+
 // ---------------------------------------------------------------------------------------------
 // The email outbox
 // ---------------------------------------------------------------------------------------------

@@ -139,26 +139,35 @@ test("review F13: one change is applied to the list as it is now, so nothing add
   assert.ok(!isReminderChange({ kind: "set", list: [] }));
 });
 
-test("review F13: changeTaskReminders reads the current rows and sends them with the change", async () => {
-  let sent: unknown = null;
-  const query = {
-    select: () => query,
-    eq: () => query,
-    is: async () => ({ data: [{ id: "r1", offset_minutes: 1440, notify_followers: false }], error: null }),
-  };
+test("review F13: changeTaskReminders sends one change to change_task_reminder (no read-then-replace)", async () => {
+  const calls: Array<{ name: string; args: Record<string, unknown> }> = [];
+  let reads = 0;
   const ctx = {
     db: {
-      from: () => query,
-      rpc: async (_name: string, args: { reminders: unknown }) => {
-        sent = args.reminders;
-        return { data: [], error: null };
+      from: () => {
+        reads += 1;
+        throw new Error("no client-side read of the list");
+      },
+      rpc: async (name: string, args: Record<string, unknown>) => {
+        calls.push({ name, args });
+        return { data: [{ id: "r1", offset_minutes: 60, notify_followers: false }], error: null };
       },
     },
     memo: null,
   } as unknown as ApiContext;
-  await changeTaskReminders(ctx, "0f1e2d3c-4b5a-4968-8776-655443322110", { kind: "add", offsetMinutes: 60, notifyFollowers: false });
-  assert.deepEqual(sent, [
-    { offset_minutes: 60, notify_followers: false },
-    { offset_minutes: 1440, notify_followers: false },
+  const task = "0f1e2d3c-4b5a-4968-8776-655443322110";
+  const out = await changeTaskReminders(ctx, task, { kind: "add", offsetMinutes: 60, notifyFollowers: false });
+  await changeTaskReminders(ctx, task, { kind: "remove", offsetMinutes: 1440 });
+  await changeTaskReminders(ctx, task, { kind: "followers", notifyFollowers: true });
+  assert.equal(reads, 0);
+  assert.deepEqual(calls, [
+    { name: "change_task_reminder", args: { target_task: task, change_op: "add", change_offset: 60, change_followers: false } },
+    { name: "change_task_reminder", args: { target_task: task, change_op: "remove", change_offset: 1440 } },
+    { name: "change_task_reminder", args: { target_task: task, change_op: "followers", change_followers: true } },
   ]);
+  assert.equal(out[0].offsetMinutes, 60);
+  await assert.rejects(
+    changeTaskReminders(ctx, task, { kind: "add", offsetMinutes: 50_000, notifyFollowers: false }),
+    /30 days/,
+  );
 });

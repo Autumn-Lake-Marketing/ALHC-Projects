@@ -161,3 +161,13 @@ test("screenshot: a popover whose content grows (Reminders opening) moves back i
   const src = fs.readFileSync(new URL("../../src/components/popover.tsx", import.meta.url), "utf8");
   assert.ok(src.includes("new ResizeObserver"), "re-measured when its content changes");
 });
+
+test("review: the cron route also runs the reminder tick (where pg_cron is missing), before the email drain", () => {
+  const src = fs.readFileSync(new URL("../../src/app/api/cron/workflows/route.ts", import.meta.url), "utf8");
+  const tick = src.indexOf("await reminderTick(ctx)");
+  assert.ok(tick > 0, "calls alhc_reminder_tick");
+  assert.ok(tick < src.indexOf("await drainOutbox("), "before the drain, so reminder emails go out in the same run");
+  assert.ok(/reminders\.error\.code !== "PGRST202"/.test(src), "a database without the function is not an error");
+  const core = fs.readFileSync(new URL("../../../../packages/core/src/api/system/mutations.ts", import.meta.url), "utf8");
+  assert.ok(core.includes('ctx.db.rpc("alhc_reminder_tick")'));
+});

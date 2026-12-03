@@ -297,6 +297,11 @@ declare
   followers boolean;
   wanted jsonb := '{}'::jsonb;
 begin
+  -- One change at a time per task (review: two edits at once could each replace the other's list). The guard's
+  -- insert takes the same lock again (re-entrant in this transaction).
+  if target_task is not null then
+    perform pg_advisory_xact_lock(hashtextextended('task_reminders:' || target_task::text, 0));
+  end if;
   if auth.uid() is null then
     raise exception 'Sign in again' using errcode = 'insufficient_privilege';
   end if;
@@ -350,6 +355,67 @@ $$;
 
 revoke all on function public.set_task_reminders(uuid, jsonb) from public, anon;
 grant execute on function public.set_task_reminders(uuid, jsonb) to authenticated;
+
+-- One change to a task's reminders, applied to the list as it is under the task's lock, so two people (or two
+-- tabs) adding reminders at the same moment both keep theirs. change_op: 'add' (change_offset, change_followers),
+-- 'remove' (change_offset), 'followers' (change_followers, every reminder of the task). Runs as the caller;
+-- set_task_reminders checks access and the list.
+create or replace function public.change_task_reminder(
+  target_task uuid,
+  change_op text,
+  change_offset integer default null,
+  change_followers boolean default null
+)
+returns jsonb
+language plpgsql
+set search_path = ''
+as $$
+declare
+  current_list jsonb;
+  next_list jsonb;
+begin
+  if target_task is null then
+    raise exception 'Task not found' using errcode = 'no_data_found';
+  end if;
+  perform pg_advisory_xact_lock(hashtextextended('task_reminders:' || target_task::text, 0));
+  select coalesce(jsonb_agg(jsonb_build_object('offset_minutes', r.offset_minutes,
+           'notify_followers', r.notify_followers) order by r.offset_minutes), '[]'::jsonb)
+    into current_list
+  from public.task_reminders r where r.task_id = target_task and r.deleted_at is null;
+
+  if change_op = 'add' then
+    if change_offset is null or change_followers is null then
+      raise exception 'Say when the reminder goes and whether followers get it' using errcode = 'check_violation';
+    end if;
+    if exists (select 1 from jsonb_array_elements(current_list) e where (e ->> 'offset_minutes')::integer = change_offset) then
+      next_list := current_list;
+    else
+      next_list := current_list || jsonb_build_array(jsonb_build_object('offset_minutes', change_offset,
+        'notify_followers', change_followers));
+    end if;
+  elsif change_op = 'remove' then
+    if change_offset is null then
+      raise exception 'Say which reminder to take off' using errcode = 'check_violation';
+    end if;
+    select coalesce(jsonb_agg(e), '[]'::jsonb) into next_list
+    from jsonb_array_elements(current_list) e where (e ->> 'offset_minutes')::integer <> change_offset;
+  elsif change_op = 'followers' then
+    if change_followers is null then
+      raise exception 'Say whether followers get the reminders' using errcode = 'check_violation';
+    end if;
+    select coalesce(jsonb_agg(jsonb_set(e, '{notify_followers}', to_jsonb(change_followers))), '[]'::jsonb)
+      into next_list
+    from jsonb_array_elements(current_list) e;
+  else
+    raise exception 'Unknown reminder change' using errcode = 'check_violation';
+  end if;
+
+  return public.set_task_reminders(target_task, next_list);
+end;
+$$;
+
+revoke all on function public.change_task_reminder(uuid, text, integer, boolean) from public, anon;
+grant execute on function public.change_task_reminder(uuid, text, integer, boolean) to authenticated;
 
 -- 4. The tick -----------------------------------------------------------------------------------------------
 
@@ -465,7 +531,8 @@ select public.alhc_patch_function(
 select public.alhc_revoke_anon_execute(array[
   'notification_kind_known(text)', 'set_my_time_zone(text)', 'person_time_zone(uuid, text)',
   'task_reminder_limit()', 'guard_task_reminder()', 'task_reminder_fire_at(date, timestamptz, integer, text)',
-  'set_task_reminders(uuid, jsonb)', 'alhc_reminder_tick(timestamptz)'
+  'set_task_reminders(uuid, jsonb)', 'change_task_reminder(uuid, text, integer, boolean)',
+  'alhc_reminder_tick(timestamptz)'
 ]);
 
 -- Grants last.
