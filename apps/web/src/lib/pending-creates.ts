@@ -1,13 +1,25 @@
 "use client";
 
-import { useEffect, useSyncExternalStore } from "react";
+import { useEffect, useRef, useSyncExternalStore } from "react";
+import { requestLiveRefresh } from "@/lib/live";
 
 // Nov 2 notes (batch 16, 121): a new task or subtask shows the moment Enter is pressed. Adding one puts a
-// pending row into this store under a scope (a project section's add box, a task's subtask list); the
-// List, Board, and the pane draw it (typed title, no number yet) where the saved one will land, and it
-// gives way to the saved row as soon as the page's own list has it — by the id the save returned, or,
-// before that answer, by a new id with the same title. A refused save takes it away (the toast says why);
-// a saved one the page never shows (a filtered view) is gone a moment after the save.
+// pending row into this store under a scope (a project section's add box, a task's subtask list, the My
+// tasks quick add); the List, Board, checklist, and the pane draw it (typed title, no number yet) where
+// the saved one will land, and it gives way to the saved row as soon as the page's own list has it — by
+// the id the save returned, or, before that answer, by a new id with the same title. A refused save takes
+// it away (the toast says why).
+//
+// Batch 47 (Avi's note 7): a saved row stays until a server copy of the page decides. It used to go 2.5 s
+// after the save whether or not the page had the saved task, and the page's copy with the task can be
+// lost: any history write without Next's own state (opening or closing a task, a panel, the Calendar and
+// Timeline period) is a RESTORE that discards the router action in flight — the create's refreshed page,
+// then the one follow-up refresh Next asks for, which it never asks again. So a quick add followed by a
+// fast click or two vanished until a reload. Now, once saved, the row stays while the page's copy is the
+// one it had; after a moment it asks the scope for a fresh copy (a page refresh, or the pane's refetch),
+// and again if no copy arrives (that refresh was discarded too), up to PENDING_MAX_ASKS times. A copy
+// rendered after an ask that still doesn't have it means the view hides it (a filter, a later page):
+// the row goes and the scope may say why.
 
 export type PendingCreate = {
   key: string;
@@ -20,15 +32,27 @@ export type PendingCreate = {
   addedAt: number;
   // Free-form details the drawing side needs (the task's kind, top or bottom of the section).
   meta?: Record<string, unknown>;
+  // When the save answered (null while saving), and the scope's server copy at that moment.
+  savedAt?: number | null;
+  copyAtSettle?: unknown;
+  // The last time this row asked for a fresh copy, the copy it had then, and how many times it asked.
+  askedAt?: number | null;
+  copyAtAsk?: unknown;
+  asks?: number;
 };
 
 type Item = { id: string; title: string };
 
 export const PENDING_CREATE_PREFIX = "pending-create-";
-// How long a saved row may take to show up in the page's list before the pending one goes anyway.
-export const PENDING_SETTLE_MS = 2500;
-// Never left behind: a save that never answers.
+// Time for the save's own refreshed page to land before the row asks for a copy itself.
+export const PENDING_FIRST_ASK_MS = 1500;
+// No new copy this long after an ask: that refresh was probably discarded too, ask again.
+export const PENDING_ASK_RETRY_MS = 3000;
+export const PENDING_MAX_ASKS = 4;
+// Never left behind: a save that never answers (from the add), or a page that never shows it (from the save).
 export const PENDING_MAX_MS = 30_000;
+
+export type PendingFate = "show" | "resolved" | "drop" | "ask";
 
 let entries: PendingCreate[] = [];
 const listeners = new Set<() => void>();
@@ -39,7 +63,15 @@ const subscribe = (l: () => void) => {
 };
 const snapshot = () => entries;
 const empty: PendingCreate[] = [];
+// The list each scope rendered last (so the next add knows which ids are old).
 const latest = new Map<string, readonly Item[]>();
+// What each scope committed last: its list and the token of the server copy it came from.
+const committed = new Map<string, { items: readonly Item[]; copy: unknown }>();
+// How each mounted scope gets a fresh server copy, and who wants to hear when a saved row is hidden.
+const askers = new Map<string, Set<() => void>>();
+const hiddenListeners = new Map<string, Set<(entry: PendingCreate) => void>>();
+let tickTimer: ReturnType<typeof setTimeout> | null = null;
+let tickAt = Number.POSITIVE_INFINITY;
 
 export function isPendingCreateId(id: string) {
   return id.startsWith(PENDING_CREATE_PREFIX);
@@ -50,6 +82,40 @@ export function pendingCreateResolved(entry: Pick<PendingCreate, "known" | "save
   if (entry.savedId) return items.some((item) => item.id === entry.savedId);
   const title = entry.title.trim();
   return items.some((item) => !entry.known.has(item.id) && item.title.trim() === title);
+}
+
+// What happens to a pending row given the scope's list and server copy now. Pure (unit-tested).
+//  - resolved: the list has the saved row;
+//  - show: keep drawing it;
+//  - ask: get a fresh server copy (the save's own may have been discarded);
+//  - drop: a copy rendered after an ask doesn't have it (the view hides it), the asks ran out, or it's
+//    been far too long.
+export function pendingCreateFate(entry: PendingCreate, items: readonly Item[], copy: unknown, now: number): PendingFate {
+  if (pendingCreateResolved(entry, items)) return "resolved";
+  const savedAt = entry.savedAt ?? null;
+  if (savedAt === null) return now - entry.addedAt >= PENDING_MAX_MS ? "drop" : "show";
+  const askedAt = entry.askedAt ?? null;
+  const asks = entry.asks ?? 0;
+  if (askedAt !== null) {
+    if (copy !== entry.copyAtAsk) return "drop";
+    if (now - savedAt >= PENDING_MAX_MS) return "drop";
+    if (now - askedAt >= PENDING_ASK_RETRY_MS) return asks < PENDING_MAX_ASKS ? "ask" : "drop";
+    return "show";
+  }
+  // Not asked yet. A copy that arrived since the save without the row isn't final (it may have been
+  // asked for before the task was saved): ask for one now.
+  if (copy !== entry.copyAtSettle) return "ask";
+  if (now - savedAt >= PENDING_FIRST_ASK_MS) return "ask";
+  return "show";
+}
+
+// When this row's fate may change without a new copy arriving.
+function nextDeadline(entry: PendingCreate): number {
+  const savedAt = entry.savedAt ?? null;
+  if (savedAt === null) return entry.addedAt + PENDING_MAX_MS;
+  const askedAt = entry.askedAt ?? null;
+  const step = askedAt === null ? savedAt + PENDING_FIRST_ASK_MS : askedAt + PENDING_ASK_RETRY_MS;
+  return Math.min(step, savedAt + PENDING_MAX_MS);
 }
 
 // The pending rows of a scope the list hasn't caught up with, oldest first. Each saved row resolves at most
@@ -71,9 +137,79 @@ export function unresolvedPendingCreates(scope: string, items: readonly Item[], 
   return out;
 }
 
-function remove(entry: PendingCreate) {
-  if (!entries.includes(entry)) return;
-  entries = entries.filter((e) => e !== entry);
+function scheduleTick(delay: number) {
+  const at = Date.now() + Math.max(0, delay);
+  if (tickTimer !== null && at >= tickAt) return;
+  if (tickTimer !== null) clearTimeout(tickTimer);
+  tickAt = at;
+  tickTimer = setTimeout(tickPendingCreates, Math.max(0, delay));
+}
+
+function firstOf<T>(set: Set<T> | undefined): T | undefined {
+  return set ? set.values().next().value : undefined;
+}
+
+// Decides every row's fate now: resolved and dropped rows go, rows due to ask ask their scope (a scope
+// that's no longer on screen can't: its rows go), and the next check is scheduled.
+export function tickPendingCreates() {
+  if (tickTimer !== null) clearTimeout(tickTimer);
+  tickTimer = null;
+  tickAt = Number.POSITIVE_INFINITY;
+  const now = Date.now();
+  const hidden = typeof document !== "undefined" && document.visibilityState === "hidden";
+  const kept: PendingCreate[] = [];
+  const asks: (() => void)[] = [];
+  const dropped: PendingCreate[] = [];
+  let changed = false;
+  let next = Number.POSITIVE_INFINITY;
+  const claimed = new Map<string, PendingCreate[]>();
+  for (const entry of entries) {
+    const view = committed.get(entry.scope);
+    const items = view?.items ?? latest.get(entry.scope) ?? [];
+    // One saved row resolves one pending row (unresolvedPendingCreates' rule).
+    const open = claimed.get(entry.scope) ?? unresolvedPendingCreates(entry.scope, items, entries);
+    claimed.set(entry.scope, open);
+    let fate = open.includes(entry) ? pendingCreateFate(entry, items, view?.copy, now) : "resolved";
+    if (fate === "resolved" && open.includes(entry)) fate = "show";
+    if (fate === "ask" && hidden) {
+      // A hidden tab doesn't refresh: wait until it's visible instead of using up the asks.
+      fate = "show";
+      next = Math.min(next, now + 1000);
+    }
+    if (fate === "ask") {
+      const ask = firstOf(askers.get(entry.scope));
+      if (!ask) fate = "drop";
+      else {
+        changed = true;
+        const asked = { ...entry, askedAt: now, copyAtAsk: view?.copy, asks: (entry.asks ?? 0) + 1 };
+        asks.push(ask);
+        kept.push(asked);
+        next = Math.min(next, nextDeadline(asked));
+        continue;
+      }
+    }
+    if (fate === "resolved" || fate === "drop") {
+      changed = true;
+      if (fate === "drop" && (entry.savedAt ?? null) !== null) dropped.push(entry);
+      continue;
+    }
+    kept.push(entry);
+    next = Math.min(next, nextDeadline(entry));
+  }
+  if (changed) {
+    entries = kept;
+    emit();
+  }
+  for (const ask of asks) ask();
+  for (const entry of dropped) for (const listener of hiddenListeners.get(entry.scope) ?? []) listener(entry);
+  if (entries.length > 0 && Number.isFinite(next)) scheduleTick(next - now);
+}
+
+function update(key: string, change: (entry: PendingCreate) => PendingCreate | null) {
+  const entry = entries.find((e) => e.key === key);
+  if (!entry) return;
+  const next = change(entry);
+  entries = next ? entries.map((e) => (e === entry ? next : e)) : entries.filter((e) => e !== entry);
   emit();
 }
 
@@ -89,7 +225,7 @@ export function addPendingCreate(
   meta?: Record<string, unknown>,
   items: readonly Item[] = latest.get(scope) ?? [],
 ): PendingHandle {
-  let entry: PendingCreate = {
+  const entry: PendingCreate = {
     key: `${PENDING_CREATE_PREFIX}${Math.random().toString(36).slice(2)}`,
     scope,
     title,
@@ -97,28 +233,27 @@ export function addPendingCreate(
     savedId: null,
     addedAt: Date.now(),
     meta,
+    savedAt: null,
+    askedAt: null,
+    asks: 0,
   };
   entries = [...entries, entry];
   emit();
-  const cap = setTimeout(() => remove(entry), PENDING_MAX_MS);
+  scheduleTick(PENDING_MAX_MS);
   return {
     key: entry.key,
     settle({ savedId, failed }) {
       if (failed) {
-        clearTimeout(cap);
-        remove(entry);
+        update(entry.key, () => null);
         return;
       }
-      if (savedId && entries.includes(entry)) {
-        const next = { ...entry, savedId };
-        entries = entries.map((e) => (e === entry ? next : e));
-        entry = next;
-        emit();
-      }
-      setTimeout(() => {
-        clearTimeout(cap);
-        remove(entry);
-      }, PENDING_SETTLE_MS);
+      update(entry.key, (current) => ({
+        ...current,
+        savedId: savedId ?? current.savedId,
+        savedAt: Date.now(),
+        copyAtSettle: committed.get(scope)?.copy,
+      }));
+      scheduleTick(PENDING_FIRST_ASK_MS);
     },
   };
 }
@@ -142,11 +277,64 @@ export async function withPendingCreate<R extends { error?: string; taskId?: str
   }
 }
 
+// A scope's committed list and the token of the server copy it came from (a new token = a new server
+// render or fetch, never an optimistic change). A new copy is checked against the rows at once.
+export function notePendingScope(scope: string, items: readonly Item[], copy: unknown) {
+  const before = committed.get(scope);
+  committed.set(scope, { items, copy });
+  if (before && before.copy === copy && before.items === items) return;
+  if (entries.some((e) => e.scope === scope)) scheduleTick(0);
+}
+
+function addTo<T>(map: Map<string, Set<T>>, scope: string, value: T): () => void {
+  const set = map.get(scope) ?? new Set<T>();
+  set.add(value);
+  map.set(scope, set);
+  return () => {
+    set.delete(value);
+    if (set.size === 0 && map.get(scope) === set) map.delete(scope);
+  };
+}
+
+// How the scope gets a fresh server copy while it's on screen. Returns the unregister function.
+export function registerPendingAsker(scope: string, ask: () => void): () => void {
+  return addTo(askers, scope, ask);
+}
+
+// Called with each saved row that goes without ever showing (the view hides it).
+export function onPendingHidden(scope: string, listener: (entry: PendingCreate) => void): () => void {
+  return addTo(hiddenListeners, scope, listener);
+}
+
+export type PendingCreatesOptions = {
+  // The server copy the list came from: a value that changes only when a new server render or fetch
+  // arrives (an RSC prop's identity, a loadedAt). Defaults to the list itself.
+  serverCopy?: unknown;
+  // How to get a fresh copy (default: one page refresh once the person's own writes are done).
+  ask?: () => void;
+  // A saved row went without the list ever showing it.
+  onHidden?: (entry: PendingCreate) => void;
+};
+
+const refreshPage = () => requestLiveRefresh("defer");
+
 // The scope's pending rows still waiting for the list (and the list remembered, so the next add knows
 // which ids are old). Resolved ones are dropped from the store.
-export function usePendingCreates(scope: string, items: readonly Item[]): PendingCreate[] {
+export function usePendingCreates(scope: string, items: readonly Item[], options: PendingCreatesOptions = {}): PendingCreate[] {
   const all = useSyncExternalStore(subscribe, snapshot, () => empty);
   latest.set(scope, items);
+  const copy = options.serverCopy !== undefined ? options.serverCopy : items;
+  const askRef = useRef(options.ask);
+  const hiddenRef = useRef(options.onHidden);
+  useEffect(() => {
+    askRef.current = options.ask;
+    hiddenRef.current = options.onHidden;
+  });
+  useEffect(() => registerPendingAsker(scope, () => (askRef.current ?? refreshPage)()), [scope]);
+  useEffect(() => onPendingHidden(scope, (entry) => hiddenRef.current?.(entry)), [scope]);
+  useEffect(() => {
+    notePendingScope(scope, items, copy);
+  }, [scope, items, copy]);
   const open = unresolvedPendingCreates(scope, items, all);
   const resolved = all.filter((e) => e.scope === scope && !open.includes(e));
   useEffect(() => {
@@ -157,8 +345,18 @@ export function usePendingCreates(scope: string, items: readonly Item[]): Pendin
   return open;
 }
 
+export function pendingCreatesSnapshot(): readonly PendingCreate[] {
+  return entries;
+}
+
 export function resetPendingCreatesForTests() {
   entries = [];
   latest.clear();
+  committed.clear();
+  askers.clear();
+  hiddenListeners.clear();
+  if (tickTimer !== null) clearTimeout(tickTimer);
+  tickTimer = null;
+  tickAt = Number.POSITIVE_INFINITY;
   emit();
 }
