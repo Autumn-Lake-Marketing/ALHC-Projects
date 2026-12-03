@@ -25,7 +25,7 @@
 //
 // Usage (from the repo root):
 //   PLAYWRIGHT_CORE=/path/to/playwright-core node scripts/perf/pdf-preview-timing.mjs [--rounds 3]
-//     [--before-ref cb2afc2] [--latency 40] [--mbps 50] [--server-rtt 40] [--no-expose] [--only before|after]
+//     [--before-ref cb2afc2] [--latency 40] [--mbps 50] [--server-rtt 40] [--no-expose] [--only before|after] [--no-moves]
 // Prints JSON (medians and every sample). Needs Chrome (CHROME, default /usr/bin/google-chrome) and the
 // repo's node_modules (rolldown comes with vite; @tailwindcss/postcss, pdfjs-dist, @napi-rs/canvas).
 import { createServer } from "node:http";
@@ -54,6 +54,9 @@ const MBPS = Number(arg("mbps", 50));
 const SERVER_RTT = Number(arg("server-rtt", 40));
 const EXPOSE = !arg("no-expose", false);
 const ONLY = arg("only", null);
+// --no-moves skips the → / ← / reopen / worker-count part (the before code keeps every PDF it opened, with
+// every page drawn at up to 2.5×: moving through four big PDFs can take several GB and get Chrome killed).
+const MOVES = !arg("no-moves", false);
 const WORK = path.join(process.env.PDF_PERF_DIR ?? path.join(tmpdir(), "alhc-pdf-perf"));
 mkdirSync(WORK, { recursive: true });
 const log = (...a) => console.error("[pdf-perf]", ...a);
@@ -483,7 +486,7 @@ async function runVariant(browser, variant) {
       }
     }
     // Moving through the files with → and back with ←, and closing / reopening the same one.
-    {
+    if (MOVES) {
       const { context, page } = await freshPage(browser, variant);
       await openAndTime(page, 0);
       // Each → after the file on screen has been shown for 1.5 s (time for the next one to be fetched ahead).
@@ -534,6 +537,7 @@ const result = {
     serverRttMs: SERVER_RTT,
     rangeHeadersExposed: EXPOSE,
     rounds: ROUNDS,
+    moves: MOVES,
     files: FILES.map((f) => ({ name: f.name, pages: f.pages, grouped: Boolean(f.grouped), mb: Math.round((f.bytes / 1048576) * 10) / 10 })),
     pdfjs: PDFJS_VERSION,
   },

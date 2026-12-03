@@ -34,14 +34,26 @@ let generation = 0;
 
 const keyOf = (id: string, mode: LinkMode) => `${id}|${mode}`;
 
-// Pure: whether a cached answer can still be handed out at `now`. A link is good until its expiry minus the
+// Pure: when a link stops working on this device's clock. `expiresAt` is the server's clock; with
+// `expiresIn` (seconds left when it was answered) the link also counts from when it arrived here (`at`), and
+// the earlier of the two wins — so a device whose clock runs behind the server's never keeps a link past its
+// real expiry (one whose clock runs ahead only asks again a little early). NaN when it can't be read.
+export function linkDeadline(link: SignedFileLink, at: number): number {
+  const expires = Date.parse(link.expiresAt);
+  if (!Number.isFinite(expires)) return Number.NaN;
+  const left = link.expiresIn;
+  if (typeof left === "number" && Number.isFinite(left) && left >= 0) return Math.min(expires, at + left * 1000);
+  return expires;
+}
+
+// Pure: whether a cached answer can still be handed out at `now`. A link is good until its deadline minus the
 // mode's margin; a "none" answer for MISSING_TTL_MS. Unparseable expiries are never good.
 export function linkStillGood(entry: Entry | undefined, mode: LinkMode, now: number): boolean {
   if (!entry) return false;
   if (entry.link === null) return now - entry.at < MISSING_TTL_MS;
-  const expires = Date.parse(entry.link.expiresAt);
-  if (!Number.isFinite(expires)) return false;
-  return now < expires - LINK_MARGIN_MS[mode];
+  const deadline = linkDeadline(entry.link, entry.at);
+  if (!Number.isFinite(deadline)) return false;
+  return now < deadline - LINK_MARGIN_MS[mode];
 }
 
 export function attachmentLinkPath(id: string, mode: LinkMode): string {
@@ -70,9 +82,9 @@ function remember(key: string, entry: Entry) {
 
 function parseLink(body: unknown): SignedFileLink | null {
   if (!body || typeof body !== "object") return null;
-  const { url, expiresAt } = body as Record<string, unknown>;
+  const { url, expiresAt, expiresIn } = body as Record<string, unknown>;
   if (typeof url !== "string" || typeof expiresAt !== "string" || !Number.isFinite(Date.parse(expiresAt))) return null;
-  return { url, expiresAt };
+  return typeof expiresIn === "number" && Number.isFinite(expiresIn) && expiresIn >= 0 ? { url, expiresAt, expiresIn } : { url, expiresAt };
 }
 
 // A signed link to the file (null when there is none: no thumbnail, gone, or unreadable). Two callers asking

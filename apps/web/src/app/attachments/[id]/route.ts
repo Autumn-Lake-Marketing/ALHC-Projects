@@ -56,9 +56,11 @@ export async function GET(request: NextRequest, ctx: RouteContext<"/attachments/
   return noStore(json ? NextResponse.json(linkFor(signedUrl, seconds, startedAt)) : NextResponse.redirect(signedUrl));
 }
 
-// The expiry counts from before the link was signed (less a little), so it's never later than Storage's own.
+// The expiry counts from before the link was signed (less a little), so it's never later than Storage's own;
+// `expiresIn` (what's left of it now) lets the browser count on its own clock.
 function linkFor(url: string, seconds: number, startedAt: number): SignedFileLink {
-  return { url, expiresAt: new Date(startedAt + (seconds - 5) * 1000).toISOString() };
+  const expires = startedAt + (seconds - 5) * 1000;
+  return { url, expiresAt: new Date(expires).toISOString(), expiresIn: Math.max(0, Math.floor((expires - Date.now()) / 1000)) };
 }
 
 function missing(json: boolean, message: string, status: number) {
