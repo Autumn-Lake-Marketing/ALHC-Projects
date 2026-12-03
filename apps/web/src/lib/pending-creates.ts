@@ -306,6 +306,14 @@ export function onPendingHidden(scope: string, listener: (entry: PendingCreate) 
   return addTo(hiddenListeners, scope, listener);
 }
 
+// Review fix F24: whether a saved row that never showed in its own scope is on the page anyway, elsewhere
+// (an automation moved the new task to another section). `rows`: every row of the page's server copy (any
+// section). Then the row goes quietly: the view doesn't hide it, so "the filters hide it" would be wrong.
+export function pendingShownElsewhere(entry: Pick<PendingCreate, "savedId">, rows: unknown): boolean {
+  if (!entry.savedId || !Array.isArray(rows)) return false;
+  return rows.some((row) => !!row && typeof row === "object" && (row as { id?: unknown }).id === entry.savedId);
+}
+
 export type PendingCreatesOptions = {
   // The server copy the list came from: a value that changes only when a new server render or fetch
   // arrives (an RSC prop's identity, a loadedAt). Defaults to the list itself.

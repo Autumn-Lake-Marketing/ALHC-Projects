@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type MouseEvent } from "react";
 import { Download, FileQuestion, MessageSquarePlus } from "lucide-react";
 import { reviewMediaKind, timeLabel } from "@alhc/core/review-checks";
 import { timeScaleTicks } from "@alhc/core/review-portal";
+import { LINK_MARGIN_MS } from "@alhc/core/query/attachment-links";
 
 // Oct 26 notes (batch 3): one file of a review, in full quality, with its pins. Shared by the public review
 // page (where clicking adds a pin) and the task's Reviews tab (read-only).
@@ -174,9 +175,11 @@ type PdfPage = {
   render: (o: { canvasContext: CanvasRenderingContext2D; viewport: { width: number; height: number } }) => PdfRenderTask;
   getOperatorList?: () => Promise<unknown>;
 };
-type PdfDocument = { numPages: number; getPage: (n: number) => Promise<PdfPage> };
+type PdfDocument = { numPages: number; getPage: (n: number) => Promise<PdfPage>; getDownloadInfo?: () => Promise<unknown> };
 type PdfLib = typeof import("pdfjs-dist");
-type OpenPdf = { doc: PdfDocument; destroy: () => void };
+// `onLink`: the document reads byte ranges with a signed link (`fastSrc`) that expires; `loaded` settles once
+// the whole file has arrived (it needs no link any more).
+type OpenPdf = { doc: PdfDocument; destroy: () => void; onLink: boolean };
 
 export function pdfWorkerUrl(version: string): string {
   return `/pdfjs/pdf.worker.${version}.min.mjs`;
@@ -220,7 +223,7 @@ async function openPdf(src: string, fastSrc: string | undefined, stream: boolean
     });
     try {
       const doc = (await task.promise) as unknown as PdfDocument;
-      return { doc, destroy: () => void task.destroy() };
+      return { doc, destroy: () => void task.destroy(), onLink: true };
     } catch {
       void task.destroy();
     }
@@ -230,15 +233,44 @@ async function openPdf(src: string, fastSrc: string | undefined, stream: boolean
   const data = new Uint8Array(await response.arrayBuffer());
   const task = pdfjs.getDocument({ data, worker, isEvalSupported: false });
   const doc = (await task.promise) as unknown as PdfDocument;
-  return { doc, destroy: () => void task.destroy() };
+  return { doc, destroy: () => void task.destroy(), onLink: false };
 }
 
 // Open documents by file: the one on screen plus the last few (← / → back is instant). A document nobody
 // shows is kept until KEEP_PDFS newer ones push it out, then destroyed (its pages and canvases go with it).
 export const KEEP_PDFS = 3;
-type CachedPdf = { promise: Promise<OpenPdf>; users: number; usedAt: number };
+// Review fix F22: a document opened on a signed link keeps asking Storage for byte ranges with that link
+// (pages scrolled to later; a prefetched one has only read page 1), and the link expires. A media link is
+// handed out only while LINK_MARGIN_MS.media (20 minutes) of it are left, so a document is reused for at most
+// FAST_LINK_REUSE_MS after it was opened (5 minutes left for the reads that reuse makes); after that it's
+// opened again with the caller's fresh link. Once the whole file has arrived it needs no link and is reused
+// for as long as it stays in the cache.
+export const FAST_LINK_REUSE_MS = LINK_MARGIN_MS.media - 5 * 60_000;
+// `reuseUntil`: when it stops being handed out (Infinity: it reads nothing more). `retired`: no longer in the
+// map (stale, or a page failed to draw); destroyed once the last view showing it lets go.
+type CachedPdf = { promise: Promise<OpenPdf>; users: number; usedAt: number; reuseUntil: number; retired: boolean };
 const openDocs = new Map<string, CachedPdf>();
 let docClock = 0;
+
+// Pure (for the tests): when a just-opened document stops being reusable.
+export function pdfReuseUntil(open: Pick<OpenPdf, "onLink">, openedAt: number): number {
+  return open.onLink ? openedAt + FAST_LINK_REUSE_MS : Number.POSITIVE_INFINITY;
+}
+
+// Pure (for the tests): whether a cached document may be handed out at `now`. One that is still opening was
+// started with a link fresh enough for its opening reads, but only for FAST_LINK_REUSE_MS after that.
+export function cachedPdfUsable(entry: Pick<CachedPdf, "reuseUntil" | "retired">, now: number): boolean {
+  return !entry.retired && now < entry.reuseUntil;
+}
+
+// Takes a document out of the cache (the next acquire opens it again); it's destroyed now when nobody shows
+// it, else when the last view lets go.
+function retirePdf(key: string, entry: CachedPdf) {
+  if (openDocs.get(key) === entry) openDocs.delete(key);
+  if (entry.retired) return;
+  entry.retired = true;
+  if (entry.users <= 0) entry.promise.then((open) => open.destroy()).catch(() => undefined);
+}
 
 // Which documents to close (pure, for the tests): only ones nobody shows, oldest use first, past `keep`.
 export function idlePdfsToClose(entries: { key: string; users: number; usedAt: number }[], keep = KEEP_PDFS): string[] {
@@ -255,15 +287,47 @@ function trimPdfs() {
   }
 }
 
-function acquirePdf(key: string, src: string, fastSrc: string | undefined, stream = true): { promise: Promise<OpenPdf>; release: () => void } {
+function acquirePdf(
+  key: string,
+  src: string,
+  fastSrc: string | undefined,
+  stream = true,
+): { promise: Promise<OpenPdf>; release: () => void; retire: () => void } {
   let entry = openDocs.get(key);
+  if (entry && !cachedPdfUsable(entry, Date.now())) {
+    retirePdf(key, entry);
+    entry = undefined;
+  }
   if (!entry) {
-    entry = { promise: openPdf(src, fastSrc, stream), users: 0, usedAt: 0 };
-    openDocs.set(key, entry);
-    // A failed open isn't kept: the next try starts over.
-    entry.promise.catch(() => {
-      if (openDocs.get(key) === entry) openDocs.delete(key);
-    });
+    const openedAt = Date.now();
+    const opened: CachedPdf = {
+      promise: openPdf(src, fastSrc, stream),
+      users: 0,
+      usedAt: 0,
+      // Until it has opened: a fresh link is good for at least this long.
+      reuseUntil: openedAt + FAST_LINK_REUSE_MS,
+      retired: false,
+    };
+    entry = opened;
+    openDocs.set(key, opened);
+    opened.promise.then(
+      (open) => {
+        opened.reuseUntil = pdfReuseUntil(open, openedAt);
+        // The whole file arrived (a file being shown streams in): no link needed any more.
+        if (open.onLink) {
+          open.doc
+            .getDownloadInfo?.()
+            .then(() => {
+              opened.reuseUntil = Number.POSITIVE_INFINITY;
+            })
+            .catch(() => undefined);
+        }
+      },
+      // A failed open isn't kept: the next try starts over.
+      () => {
+        if (openDocs.get(key) === opened) openDocs.delete(key);
+      },
+    );
   }
   const held = entry;
   held.users += 1;
@@ -271,11 +335,13 @@ function acquirePdf(key: string, src: string, fastSrc: string | undefined, strea
   let released = false;
   return {
     promise: held.promise,
+    retire: () => retirePdf(key, held),
     release: () => {
       if (released) return;
       released = true;
       held.users -= 1;
       held.usedAt = ++docClock;
+      if (held.retired && held.users <= 0) held.promise.then((open) => open.destroy()).catch(() => undefined);
       trimPdfs();
     },
   };
@@ -323,23 +389,41 @@ function queueRender(doc: PdfDocument, work: () => Promise<void>): Promise<void>
   return next;
 }
 
+// Review fix F23: redraw a drawn page once its box is this much wider than it was drawn for (pure, for the
+// tests). Shrinking keeps the sharper bitmap.
+export const PDF_REDRAW_GROWTH = 1.15;
+export const PDF_REDRAW_DEBOUNCE_MS = 200;
+export function pdfNeedsRedraw(drawnWidth: number, shownWidth: number): boolean {
+  return drawnWidth > 0 && shownWidth > drawnWidth * PDF_REDRAW_GROWTH;
+}
+
+export function isRenderCancelled(error: unknown): boolean {
+  return !!error && typeof error === "object" && (error as { name?: unknown }).name === "RenderingCancelledException";
+}
+
 function PdfView({ file, pins, activePin, onPick, onSelectPin, onReady }: ViewProps) {
   const [doc, setDoc] = useState<PdfDocument | null>(null);
   const [failed, setFailed] = useState(false);
   const [firstRatio, setFirstRatio] = useState<number | null>(null);
   const [thumbBroken, setThumbBroken] = useState(false);
+  // Review fix F22: a page that fails to draw (its byte ranges refused: the signed link expired while the PDF
+  // stayed open) reopens the document from the whole file (`src`, a fresh link each time) once.
+  const [wholeFileKey, setWholeFileKey] = useState<string | null>(null);
+  const retireRef = useRef<(() => void) | null>(null);
   const readyRef = useRef(onReady);
   useEffect(() => {
     readyRef.current = onReady;
   });
   const key = pdfKey(file);
-  const fastSrc = file.fastSrc;
+  const wholeFile = wholeFileKey === key;
+  const fastSrc = wholeFile ? undefined : file.fastSrc;
   const thumbSrc = !thumbBroken ? file.thumbSrc : undefined;
   useEffect(() => {
     let live = true;
     const opened = `alhc:pdf:open:${file.id}`;
     mark(opened);
-    const { promise, release } = acquirePdf(key, file.src, fastSrc);
+    const { promise, release, retire } = acquirePdf(key, file.src, fastSrc);
+    retireRef.current = retire;
     promise
       .then(async ({ doc: loaded }) => {
         if (!live) return;
@@ -361,8 +445,14 @@ function PdfView({ file, pins, activePin, onPick, onSelectPin, onReady }: ViewPr
       live = false;
       release();
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- the document is the file (key); a newer link to the same file doesn't reopen it
-  }, [key]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the document is the file (key); a newer link to the same file doesn't reopen it (an expired one does: acquirePdf, and wholeFile)
+  }, [key, wholeFile]);
+  const pageFailed = () => {
+    if (wholeFile) return;
+    retireRef.current?.();
+    setDoc(null);
+    setWholeFileKey(key);
+  };
   if (failed) {
     return (
       <div className="flex flex-col items-center gap-3 rounded-lg border border-dashed border-zinc-300 bg-white px-6 py-12 text-center">
@@ -407,6 +497,7 @@ function PdfView({ file, pins, activePin, onPick, onSelectPin, onReady }: ViewPr
           defaultRatio={firstRatio}
           placeholderSrc={page === 1 ? thumbSrc : undefined}
           onDrawn={page === 1 ? onReady : undefined}
+          onFailed={pageFailed}
           pins={pins.filter((p) => (p.page ?? 1) === page)}
           activePin={activePin}
           onPick={onPick ? (place) => onPick({ ...place, page }) : undefined}
@@ -456,6 +547,7 @@ function PdfPageView({
   defaultRatio,
   placeholderSrc,
   onDrawn,
+  onFailed,
   pins,
   activePin,
   onPick,
@@ -467,6 +559,7 @@ function PdfPageView({
   defaultRatio: number | null;
   placeholderSrc?: string;
   onDrawn?: () => void;
+  onFailed?: () => void;
   pins: ViewerPin[];
   activePin: string | null;
   onPick?: (place: PinPlace) => void;
@@ -478,10 +571,16 @@ function PdfPageView({
   // Page 1 draws at once; the others when they come within a screen or so of view.
   const [near, setNear] = useState(page === 1);
   const [drawn, setDrawn] = useState(false);
+  // Review fix F23: the CSS width the canvas was drawn for; when the box grows well past it (side pane → full
+  // screen, Expand) the page is drawn again, so text never reads as a stretched, blurry bitmap.
+  const drawnWidthRef = useRef(0);
+  const [redraws, setRedraws] = useState(0);
   const [thumbBroken, setThumbBroken] = useState(false);
   const drawnRef = useRef(onDrawn);
+  const failedRef = useRef(onFailed);
   useEffect(() => {
     drawnRef.current = onDrawn;
+    failedRef.current = onFailed;
   });
   useEffect(() => {
     if (near) return;
@@ -503,6 +602,23 @@ function PdfPageView({
     return () => observer.disconnect();
   }, [near]);
   useEffect(() => {
+    if (!drawn) return;
+    const box = boxRef.current;
+    if (!box || typeof ResizeObserver === "undefined") return;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const observer = new ResizeObserver(() => {
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => {
+        if (pdfNeedsRedraw(drawnWidthRef.current, box.clientWidth)) setRedraws((n) => n + 1);
+      }, PDF_REDRAW_DEBOUNCE_MS);
+    });
+    observer.observe(box);
+    return () => {
+      observer.disconnect();
+      if (timer) clearTimeout(timer);
+    };
+  }, [drawn]);
+  useEffect(() => {
     if (!near) return;
     let live = true;
     let task: PdfRenderTask | null = null;
@@ -517,26 +633,38 @@ function PdfPageView({
       const dpr = typeof window === "undefined" ? 1 : window.devicePixelRatio || 1;
       const scale = shownWidth > 0 ? Math.min(2.5, Math.max(0.5, (shownWidth * dpr) / base.width)) : Math.min(2.5, Math.max(1, 1600 / base.width));
       const viewport = p.getViewport({ scale });
-      canvas.width = Math.floor(viewport.width);
-      canvas.height = Math.floor(viewport.height);
+      // A redraw is drawn off screen and copied in when done, so the page never flashes blank meanwhile.
+      const redraw = drawnWidthRef.current > 0;
+      const target = redraw ? document.createElement("canvas") : canvas;
+      target.width = Math.floor(viewport.width);
+      target.height = Math.floor(viewport.height);
       setRatio(viewport.height / viewport.width);
-      const context = canvas.getContext("2d");
+      const context = target.getContext("2d");
       if (!context) return;
       task = p.render({ canvasContext: context, viewport });
       await task.promise;
       if (!live) return;
+      if (target !== canvas) {
+        canvas.width = target.width;
+        canvas.height = target.height;
+        canvas.getContext("2d")?.drawImage(target, 0, 0);
+      }
+      drawnWidthRef.current = shownWidth || 1;
       setDrawn(true);
       drawnRef.current?.();
       if (page === 1) {
         mark(`alhc:pdf:page1:${fileId}`);
         measure("alhc:pdf:first-page", `alhc:pdf:open:${fileId}`, `alhc:pdf:page1:${fileId}`);
       }
-    }).catch(() => undefined);
+    }).catch((error: unknown) => {
+      // A draw cancelled because the page went away isn't a failure; anything else (a refused byte range) is.
+      if (live && !isRenderCancelled(error)) failedRef.current?.();
+    });
     return () => {
       live = false;
       task?.cancel();
     };
-  }, [doc, page, near, fileId]);
+  }, [doc, page, near, fileId, redraws]);
   const shownRatio = ratio ?? defaultRatio;
   return (
     <div className="w-full max-w-3xl" data-pdf-page={page} data-pdf-ready={page === 1 && drawn ? "1" : undefined}>

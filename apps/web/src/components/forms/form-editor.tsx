@@ -94,7 +94,7 @@ import {
   type FlowNode,
   type FormProblem,
 } from "@alhc/core/form-paths";
-import { forkLayout, hasFork, isAnswered, type ForkItem, type ForkSplit } from "@alhc/core/form-fork";
+import { forkLayout, hasFork, isAnswered, previewWidth, type ForkItem, type ForkSplit } from "@alhc/core/form-fork";
 import {
   BATCH4_QUESTION_TYPES,
   MAX_FILES_PER_QUESTION,
@@ -852,7 +852,9 @@ export function FormEditor({
           <span aria-hidden className={`flex size-8 shrink-0 items-center justify-center rounded-lg text-white ${projectColorClass(form.projectId)}`}>
             <FileInput className="size-4" />
           </span>
-          <div className="min-w-0 flex-1">
+          {/* Review fix (batch 47 screenshots): the title block keeps at least 14rem (or the row less the icon on
+              a phone) so the buttons wrap onto the next line instead of squeezing it to one word per line. */}
+          <div className="min-w-[min(14rem,calc(100%_-_2.5rem))] flex-1 max-sm:min-w-[calc(100%_-_2.5rem)]" data-form-editor-title="">
             <h2 id={titleId} className="flex min-w-0 items-center gap-2 text-base font-semibold text-zinc-900">
               <span className="truncate">{title.trim() || "Untitled form"}</span>
               <FormStatusBadge live={accepting} />
@@ -1226,6 +1228,10 @@ function CopyRow({ label, value, multiline, onCopy }: { label: string; value: st
   );
 }
 
+// The preview card's width (previewWidth in @alhc/core/form-fork): three paths side by side need ~50rem, so
+// a fork that wide gets max-w-5xl instead of being cut off at the right (review fix, batch 47 screenshots).
+export const PREVIEW_MAX_WIDTH = { form: "max-w-xl", fork: "max-w-3xl", "wide-fork": "max-w-5xl" } as const;
+
 // The live preview: what people see on the form's page. Answers here are only for trying branches and
 // paths (Reset answers clears them). Batch 47 (note 13): a question's branches split side by side like a
 // flowchart fork (FlowFork, forkLayout in @alhc/core/form-fork): one column per path or per answer, its
@@ -1266,6 +1272,7 @@ function Preview({
   const answered = Object.values(answers).some((v) => v !== undefined && v !== null && v !== "" && v !== false && !(Array.isArray(v) && !v.length));
   const layout = useMemo(() => forkLayout(flow, answers), [flow, answers]);
   const forked = hasFork(layout);
+  const width = previewWidth(layout);
   const previewCtx: PreviewContext = { labels, visible, answers, tags, selectedId, onAnswer, onSelect };
   // A question picked on the Questions tab may sit in a fork column scrolled out of sight: bring it in.
   useEffect(() => {
@@ -1273,7 +1280,7 @@ function Preview({
     document.querySelector(`[data-preview-question="${CSS.escape(selectedId)}"]`)?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }, [selectedId]);
   return (
-    <div className={`mx-auto w-full ${forked ? "max-w-3xl" : "max-w-xl"}`}>
+    <div className={`mx-auto w-full ${PREVIEW_MAX_WIDTH[width]}`} data-preview-width={width}>
       <div className="mb-2 flex h-7 items-center justify-between gap-2 text-xs text-zinc-500">
         <span>{forked ? "Preview: every branch is drawn here; the form shows only the one picked." : "Preview: answer the choice questions to walk their paths."}</span>
         {answered ? (
