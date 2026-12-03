@@ -21,6 +21,7 @@ import {
   listProjectMembers,
   listProjectTeamAccess,
 } from "../projects/queries";
+import { loadProjectSlackChannel } from "../slack-channels/queries";
 import { listTeams, listViewableTeamIds } from "../teams/queries";
 import { commenterRoleAllowed, listPendingInvites } from "../workspace/queries";
 import { isUuid } from "../../ids";
@@ -85,11 +86,12 @@ export async function loadCustomizeDetails(ctx: ApiContext, projectId: string): 
   const role = await getProjectRole(ctx, projectId);
   if (!role) return null;
   if (!hasRole(role, "admin")) return { admin: false, integrations: null, inbound: null, deliveries: null };
-  const [integrations, inbound, outbound, emails] = await Promise.all([
+  const [integrations, inbound, outbound, emails, channel] = await Promise.all([
     getProjectIntegrations(ctx, projectId),
     listInboundEndpoints(ctx, projectId),
     listIntegrationDeliveries(ctx, projectId),
     listEmailDeliveries(ctx, projectId),
+    loadProjectSlackChannel(ctx, projectId).catch(() => null),
   ]);
   const all = [...(outbound ?? []), ...(emails ?? [])];
   return {
@@ -101,6 +103,7 @@ export async function loadCustomizeDetails(ctx: ApiContext, projectId: string): 
       waiting: all.filter((d) => d.status === "pending" || d.status === "sending").length,
       emailsSent: (emails ?? []).filter((d) => d.status === "sent" || d.status === "mocked").length,
     },
+    slackChannel: channel?.channel.name ?? null,
   };
 }
 
