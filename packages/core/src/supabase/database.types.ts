@@ -1298,6 +1298,8 @@ export type Database = {
           deleted_at: string | null;
           signing_secret: string | null;
           max_attempts: number;
+          slack_thread_key: string | null;
+          slack_activity: string | null;
         };
         Insert: {
           id?: string;
@@ -1321,6 +1323,8 @@ export type Database = {
           deleted_at?: string | null;
           signing_secret?: string | null;
           max_attempts?: number;
+          slack_thread_key?: string | null;
+          slack_activity?: string | null;
         };
         Update: {
           id?: string;
@@ -1344,6 +1348,8 @@ export type Database = {
           deleted_at?: string | null;
           signing_secret?: string | null;
           max_attempts?: number;
+          slack_thread_key?: string | null;
+          slack_activity?: string | null;
         };
         Relationships: [];
       };
@@ -7168,6 +7174,22 @@ export type Database = {
       set_project_slack_destination: {
         Args: { target_project: string; destination: string | null };
         Returns: Json;
+      };
+      can_manage_project_slack: {
+        Args: { target_project: string };
+        Returns: boolean;
+      };
+      clear_project_slack_channel: {
+        Args: { target_project: string };
+        Returns: undefined;
+      };
+      project_slack_channel: {
+        Args: { target_project: string };
+        Returns: Json | null;
+      };
+      set_project_slack_channel: {
+        Args: { target_project: string; channel?: Json | null; events?: string[] | null; threaded?: boolean | null };
+        Returns: Json | null;
       };
       trash_task: {
         Args: { target_task: string };

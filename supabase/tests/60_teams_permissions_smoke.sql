@@ -618,9 +618,12 @@ begin
   -- task / project" link: only its own person, signed in, sees its names or uses it).
   -- Dec 3 batch 47 (S8a) added confirm_slack_link, unlink_slack (the signed-in person's own Slack link) and
   -- slack_link_allowed (a yes / no: allowlisted and the workspace's Slack app connected).
+  -- Dec 3 batch 47 (slack channels) added project_slack_channel (a project's Slack channel: names and ids,
+  -- Viewers+), set_project_slack_channel and clear_project_slack_channel (the project's Owners).
   assert exposed =
     'acknowledge_approval,add_library_field,add_portfolio_member,add_portfolio_project,add_project_member,add_task_dependency,add_workspace_admin,apply_task_numbering,assign_request_number,'
     'browse_project_people,browse_projects,can_manage_project_template,can_view_team,cancel_approval,cancel_integration_delivery,cancel_review_check,clear_email_suppression,'
+    'clear_project_slack_channel,'
     'complete_approval_as_approver,'
     'confirm_slack_link,'
     'convert_commenter_members,create_project_from_template,create_project_from_template_custom,create_review_check,custom_field_has_role,decide_approval,decide_project_access_request,decide_team_join_request,'
@@ -631,10 +634,13 @@ begin
     'notification_mute_link_info,'
     'open_blocker_count,open_blocker_count_set,'
     'portfolio_hidden_project_count,portfolio_ids_with_role,portfolio_role,profile_can_read_task,project_access_status,project_field_sharing,project_ids_with_role,project_role,project_schedule_cards,project_section_task_counts,'
+    'project_slack_channel,'
     'project_task_card_page,project_task_cards,receive_inbound_webhook,record_review_email,remove_portfolio_member,remove_portfolio_project,remove_project_member,remove_task_dependency,'
     'remove_workspace_admin,remove_workspace_member,request_approval,request_project_access,request_team_join,resend_workspace_invite,restore_task,resubmit_approval,'
     'retry_email_delivery,retry_integration_delivery,review_check_copy_link,rotate_review_check_token,rule_has_role,run_manual_rule,run_portfolio_rule,save_project_as_template,send_for_approval,'
-    'set_approval_followup,set_comment_pinned,set_default_project_role,set_email_conversation_override,set_project_archived,set_project_integration,set_project_slack_destination,set_project_status,set_submitter_thread_closed,set_task_approvers,set_task_dependency,'
+    'set_approval_followup,set_comment_pinned,set_default_project_role,set_email_conversation_override,set_project_archived,set_project_integration,'
+    'set_project_slack_channel,'
+    'set_project_slack_destination,set_project_status,set_submitter_thread_closed,set_task_approvers,set_task_dependency,'
     'slack_destination_usable,'
     'slack_link_allowed,'
     'slack_settings,start_import_run,'

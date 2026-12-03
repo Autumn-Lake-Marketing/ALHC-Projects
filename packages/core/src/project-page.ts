@@ -108,4 +108,6 @@ export type CustomizeDetails = {
   integrations: ProjectIntegrations | null;
   inbound: { id: string; name: string; enabled: boolean }[] | null;
   deliveries: { failed: number; waiting: number; emailsSent: number } | null;
+  // Dec 3 batch 47 (note 16): the name of the project's own Slack channel (its activity feed), if any.
+  slackChannel?: string | null;
 };
