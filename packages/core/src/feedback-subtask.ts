@@ -44,13 +44,15 @@ export function feedbackSubtaskNotes(input: {
   link: string | null;
   asset?: { id: string; name: string } | null;
   origin?: string | null;
+  // Batch 47 (note 9): the round the feedback was on, so the name's chip opens that round.
+  roundKey?: string | null;
 }): string {
   const text = input.feedback.trim();
   const title = feedbackSubtaskTitle(text, "");
   const full = text && (title !== text.replace(/\s+/g, " ").trim() || /\n/.test(text));
   return [
     `Feedback from ${input.from}${input.link ? ` on ${input.link}` : ""}`,
-    input.asset ? assetRefLine(input.asset, input.origin ?? null) : null,
+    input.asset ? assetRefLine(input.asset, input.origin ?? null, input.roundKey ?? null) : null,
     full ? `\n${text}` : null,
   ]
     .filter((part): part is string => part !== null)

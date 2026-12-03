@@ -355,8 +355,9 @@ test("approved: the outcome (completed, moved to a section, or more steps) and t
   assert.match(moved, /Moved to Review\. More steps to go\./);
   assert.match(moved, /Send for approval again/, "more steps: it can go round again");
   assert.match(moved, /History · 2 rounds/);
-  assert.match(moved, /Round 1 · Approved/);
-  assert.match(moved, /Round 0 · Withdrawn/);
+  // Batch 47 (note 10): the history is a version timeline — "Round N · vN", then the round's outcome.
+  assert.match(moved, /Round 1 · v1<\/span>(?:<span[^>]*>Current<\/span>)?<span[^>]*data-version-status="">Approved by Sam/);
+  assert.match(moved, /Round 0 · v1<\/span><span[^>]*data-version-status="">Withdrawn/);
   assert.match(moved, /Handed off to Lee Second/);
   assert.match(moved, /I’m away/);
   assert.match(moved, /On approval: move it to Review, don’t complete/);

@@ -118,10 +118,10 @@ export function TaskSubtasks({
   const [blockParent, setBlockParent] = useState(false);
   const canEdit = taskPermissions(task).canEdit;
   // Nov 5 note 166: this task's files, so a subtask named after one (made from feedback on it) shows it as
-  // a chip that opens the file.
+  // a chip that opens the file — batch 47 (note 9): in this task's Review tab.
   const titleAssets = useMemo(
-    () => task.attachments.map((a) => ({ id: a.id, name: a.fileName, contentType: a.contentType })),
-    [task.attachments],
+    () => task.attachments.map((a) => ({ id: a.id, name: a.fileName, contentType: a.contentType, taskId: task.id })),
+    [task.attachments, task.id],
   );
   const done = allSubtasks.filter((s) => s.completedAt).length;
   const approvalBySubtask = new Map(task.approvals.filter((a) => a.subtaskId).map((a) => [a.subtaskId!, a] as const));
@@ -520,7 +520,7 @@ function SubtaskName({
       <span
         data-subtask-name=""
         onClick={(e) => {
-          if (!canEdit || (e.target as HTMLElement).closest("a")) return;
+          if (!canEdit || (e.target as HTMLElement).closest("a, [data-file-chip], [data-title-mention]")) return;
           setEditing(true);
         }}
         className={`min-w-0 flex-1 truncate px-1 text-sm ${tone} ${canEdit ? "cursor-text rounded-md border border-transparent py-0.5 hover:border-zinc-200" : ""}`}
