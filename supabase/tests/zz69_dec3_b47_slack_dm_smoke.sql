@@ -451,6 +451,92 @@ begin
     'an approver_added DM checks the person still approves';
 end $$;
 
+-- ---------------------------------------------------------------------------------------------
+-- Review: with the Inbox switch off the Inbox row is never stored, so the DM keeps its own targets
+-- (message / team message / status update) and the send-time check still applies project access.
+-- ---------------------------------------------------------------------------------------------
+
+set role authenticated;
+select set_config('request.jwt.claim.sub', 'a3100690-0000-4000-8000-000000000002', false) is not null as ok \gset
+select public.set_notification_setting('message', 'inbox', false) is null as ok \gset
+select public.set_notification_setting('message', 'slack', true) is null as ok \gset
+select set_config('request.jwt.claim.sub', 'a3100690-0000-4000-8000-000000000001', false) is not null as ok \gset
+do $$
+declare
+  r uuid;
+begin
+  insert into public.projects (workspace_id, name) values ('00000000-0000-4000-8000-000000000001', 'B69 R') returning id into r;
+  perform public.add_project_member(r, 'b69-editor@example.com', 'editor');
+  insert into b69_ids values ('r', r);
+end $$;
+select set_config('request.jwt.claim.sub', 'a3100690-0000-4000-8000-000000000002', false) is not null as ok \gset
+insert into public.project_messages (project_id, title, body)
+  values ((select id from b69_ids where name = 'r'), 'B69 R thread', 'Kickoff notes');
+select set_config('request.jwt.claim.sub', 'a3100690-0000-4000-8000-000000000001', false) is not null as ok \gset
+insert into public.project_messages (project_id, thread_id, body)
+select m.project_id, m.id, 'B69 R reply' from public.project_messages m where m.title = 'B69 R thread';
+reset role;
+
+do $$
+declare
+  r public.slack_dm_outbox;
+  msg uuid := (select id from public.project_messages where body = 'B69 R reply');
+begin
+  assert not exists (select 1 from public.inbox_items
+                     where recipient_id = 'a3100690-0000-4000-8000-000000000002' and message_id = msg),
+    'the Inbox switch is off: no Inbox row';
+  select * into r from public.slack_dm_outbox
+  where profile_id = 'a3100690-0000-4000-8000-000000000002' and message_id = msg;
+  assert r.id is not null and r.status = 'pending' and r.project_id = (select id from b69_ids where name = 'r'),
+    'the DM is queued with its message and project';
+  assert not exists (select 1 from public.inbox_items i where i.id = r.inbox_item_id), 'its Inbox row was never stored';
+  insert into b69_ids values ('msg_dm', r.id);
+end $$;
+
+-- Eli is taken off R while the DM waits: it doesn't go out.
+set role authenticated;
+select set_config('request.jwt.claim.sub', 'a3100690-0000-4000-8000-000000000001', false) is not null as ok \gset
+select public.remove_project_member((select id from b69_ids where name = 'r'), 'a3100690-0000-4000-8000-000000000002') is null as ok \gset
+reset role;
+set role service_role;
+do $$
+declare
+  claimed jsonb[] := array(select public.claim_slack_dms(25));
+begin
+  assert not exists (select 1 from unnest(claimed) x where x ->> 'id' = (select id::text from b69_ids where name = 'msg_dm')),
+    format('the message DM is not handed out, got %s', claimed);
+end $$;
+reset role;
+do $$
+begin
+  assert (select status = 'failed' and last_error = 'Not sent: the message was removed or can no longer be opened'
+          from public.slack_dm_outbox where id = (select id from b69_ids where name = 'msg_dm')),
+    format('losing the project stops a message DM even without an Inbox row, got %s',
+      (select row(status, last_error) from public.slack_dm_outbox where id = (select id from b69_ids where name = 'msg_dm')));
+end $$;
+
+-- A team message DM is checked against the team as that person (Eli wants message DMs but isn't on the team).
+reset role;
+do $$
+declare
+  team uuid;
+  tm uuid;
+  dm uuid;
+  reason text;
+begin
+  insert into public.teams (workspace_id, name, created_by)
+    values ('00000000-0000-4000-8000-000000000001', 'B69 Team', 'a3100690-0000-4000-8000-000000000001') returning id into team;
+  insert into public.team_messages (team_id, title, body, author_id)
+    values (team, 'B69 team thread', 'Hello team', 'a3100690-0000-4000-8000-000000000001') returning id into tm;
+  insert into public.slack_dm_outbox (workspace_id, profile_id, category, team_message_id, payload)
+    values ('00000000-0000-4000-8000-000000000001', 'a3100690-0000-4000-8000-000000000002', 'message', tm,
+            '{"title": "B69 team thread"}') returning id into dm;
+  select public.slack_dm_block_reason(o) into reason from public.slack_dm_outbox o where o.id = dm;
+  assert reason = 'Not sent: the message was removed or can no longer be opened',
+    format('someone who can''t view the team gets no team message DM, got %s', reason);
+  update public.slack_dm_outbox set status = 'cancelled' where id = dm;
+end $$;
+
 select 'dec3 batch47 slack dm smoke: all assertions passed' as result;
 
 -- Merge follow-up: the delivery kick looks at due Slack DMs too.
