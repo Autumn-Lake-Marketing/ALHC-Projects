@@ -192,7 +192,7 @@ export function warmPdf(): Promise<{ pdfjs: PdfLib; worker: InstanceType<PdfLib[
         // Batch 40 (item 7): the static copy of the worker (scripts/copy-pdf-worker.mjs), named by pdf.js's version.
         pdfjs.GlobalWorkerOptions.workerSrc = pdfWorkerUrl(pdfjs.version);
       }
-      return { pdfjs, worker: new pdfjs.PDFWorker({ name: "alhc-pdf" }) };
+      return { pdfjs, worker: new pdfjs.PDFWorker() };
     });
     pdfLib.catch(() => {
       pdfLib = null;
