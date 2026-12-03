@@ -28,9 +28,26 @@ type Step =
   | { kind: "email"; tried: string | null }
   | { kind: "code"; sentTo: string | null; sentAt: number; email: string | null };
 
-export function SlackLinkSection({ initial }: { initial?: SlackSettings | null }) {
+// A live, working link in the connected Slack workspace (DMs go out only then).
+export function slackLinkWorks(settings: SlackSettings | null): boolean {
+  return Boolean(settings?.connected && settings.me && !settings.me.broken);
+}
+
+export function SlackLinkSection({
+  initial,
+  onLinkedChange,
+}: {
+  initial?: SlackSettings | null;
+  // Dec 3 batch 47 (S10): tells Settings → Notifications whether to show the Slack column (a working link).
+  onLinkedChange?: (linked: boolean) => void;
+}) {
   const [settings, setSettings] = useState<SlackSettings | null>(initial ?? null);
   const [failed, setFailed] = useState(false);
+  const linked = slackLinkWorks(settings);
+
+  useEffect(() => {
+    onLinkedChange?.(linked);
+  }, [linked, onLinkedChange]);
 
   const load = useCallback(() => {
     loadSlackSettings()

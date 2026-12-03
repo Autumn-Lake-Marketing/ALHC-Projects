@@ -195,7 +195,7 @@ test("the card's code box: one-time-code, numbers only, Escape goes back a step"
   assert.match(src, /event\.stopPropagation\(\)/);
   assert.match(src, /SLACK_RESEND_SECONDS/);
   const panel = fs.readFileSync("src/components/settings/settings-panel.tsx", "utf8");
-  assert.match(panel, /<SlackLinkSection \/>/);
+  assert.match(panel, /<SlackLinkSection( onLinkedChange=\{setSlackLinked\})? \/>/);
 });
 
 test("the start action never logs the code or an address, and uses the service role only after the person's own check", () => {

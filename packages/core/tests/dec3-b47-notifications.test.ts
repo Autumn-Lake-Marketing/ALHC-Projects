@@ -72,10 +72,11 @@ test("notificationKindOf mirrors notification_category(); the Filter folds reque
 
 test("resolveNotificationSettings follows notification_wanted(): new row, then the old Approvals row, then defaults", () => {
   const none = resolveNotificationSettings([], true);
-  assert.deepEqual(none.approval_request, { inbox: true, email: false, slack: false }, "requests: Inbox on, email and Slack off");
-  assert.deepEqual(none.mention, { inbox: true, email: true, slack: false }, "mention emails follow comment emails");
+  // Dec 3 batch 47 (S10): Slack is on by default for requests, assignments, mentions, comments (linked people only).
+  assert.deepEqual(none.approval_request, { inbox: true, email: false, slack: true }, "requests: Inbox and Slack on, email off");
+  assert.deepEqual(none.mention, { inbox: true, email: true, slack: true }, "mention emails follow comment emails");
   const old = resolveNotificationSettings([{ kind: "approval", inbox: false, email: true }], true);
-  assert.deepEqual(old.approval_request, { inbox: false, email: true, slack: false }, "the old Approvals choice applies to requests");
+  assert.deepEqual(old.approval_request, { inbox: false, email: true, slack: true }, "the old Approvals choice applies to requests");
   assert.deepEqual(old.approval, { inbox: false, email: true, slack: false });
   const both = resolveNotificationSettings([{ kind: "approval", inbox: false, email: true }], true, [
     { kind: "approval_request", channel: "email", enabled: false },
@@ -83,7 +84,7 @@ test("resolveNotificationSettings follows notification_wanted(): new row, then t
     { kind: "assigned", channel: "slack", enabled: true },
     { kind: "comment", channel: "email", enabled: false },
   ]);
-  assert.deepEqual(both.approval_request, { inbox: true, email: false, slack: false }, "the new rows win");
+  assert.deepEqual(both.approval_request, { inbox: true, email: false, slack: true }, "the new rows win");
   assert.equal(both.assigned.slack, true, "Slack switches come from the new table");
   assert.equal(both.comment.email, true, "the comment email switch stays on the profile");
 });

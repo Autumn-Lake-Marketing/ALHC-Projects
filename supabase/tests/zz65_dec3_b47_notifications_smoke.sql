@@ -111,8 +111,9 @@ begin
   reset role;
   assert public.notification_wanted(me, 'approval_request', 'inbox'), 'requests reach the Inbox by default';
   assert not public.notification_wanted(me, 'approval_request', 'email'), 'no request emails by default';
-  assert not public.notification_wanted(me, 'approval_request', 'slack'), 'Slack is off by default';
-  assert not public.notification_wanted(me, 'assigned', 'slack'), 'every Slack switch is off by default';
+  -- Dec 3 batch 47 (S10): Slack is on by default for what a person acts on (only linked people get DMs).
+  assert public.notification_wanted(me, 'approval_request', 'slack'), 'Slack requests are on by default';
+  assert not public.notification_wanted(me, 'completed', 'slack'), 'other Slack switches are off by default';
   set local role authenticated;
   perform public.set_notification_setting('approval', 'email', true);
   reset role;

@@ -85,7 +85,10 @@ const legacyKindOf = (kind: NotificationKind): string => (kind === "approval_req
 
 // Mirrors notification_wanted(): a notification_preferences row first; then the older row; then the defaults,
 // which keep what happened before Real features 2 — every Inbox kind on; comment emails are
-// profiles.email_comments; mention emails follow that switch until set; every other email off; Slack off.
+// profiles.email_comments; mention emails follow that switch until set; every other email off; Slack (only
+// for people who linked it, Dec 3 batch 47 S10) on for what a person acts on: SLACK_DEFAULT_ON.
+export const SLACK_DEFAULT_ON: readonly string[] = ["assigned", "mention", "approval_request", "comment", "reminder"];
+
 export function resolveNotificationSettings(
   rows: readonly NotificationSettingRow[],
   emailComments: boolean,
@@ -106,7 +109,7 @@ export function resolveNotificationSettings(
         {
           inbox: preference(key, "inbox") ?? row?.inbox ?? true,
           email,
-          slack: preference(key, "slack") ?? false,
+          slack: preference(key, "slack") ?? SLACK_DEFAULT_ON.includes(key),
         },
       ];
     }),
