@@ -17,6 +17,7 @@ import { taskPermissions } from "@alhc/core/permissions";
 import { reviewerLabel, reviewsInParallel, TWO_STAGE_FOLLOW_UP_NOTE } from "@alhc/core/external-review";
 import { FOLLOW_UP_LABELS } from "@alhc/core/approval-setup";
 import type { AfterApproval } from "@alhc/core/task-kinds";
+import { FOLLOW_UP_LOCKED_NOTE, followUpText } from "@alhc/core/approval-summary";
 
 // Oct 27 notes (batch 6, items 45 / 45b): "Ready for approval". The assignee (or an Editor) sends the
 // approvers the final text and/or the files to approve — at least one of them — and says what happens
@@ -24,6 +25,9 @@ import type { AfterApproval } from "@alhc/core/task-kinds";
 // a section or just notify them. Nov 10 batch 36 (C25): no more "also send a review check to the first
 // approver" — it emailed the internal approver a public link and replaced a client's open review. When the
 // task has an external reviewer, the dialog says that step comes after the internal approval.
+// Dec 3 batch 47 (note 4): what happens when it's approved is chosen in the approval setup. With a preset,
+// this dialog only says it ("When approved: move to Done"); "Change" (this round only) is there for the
+// task's creator, whoever set it up, or a project Owner — send_for_approval refuses anyone else.
 
 export type AfterApprovalChoice = "move_section" | "notify";
 
@@ -83,6 +87,15 @@ export function SendForApprovalDialog({
   // Nov 1 notes, batch 9a: the guided setup's follow-up decides what happens after approval; without one,
   // the last round's choice.
   const planned = task.approval?.followUp?.afterApproval ?? null;
+  const presetSectionId = task.approval?.followUp?.sectionId ?? null;
+  // Note 4: a preset is shown read-only; only people who may change it get "Change".
+  const canChangePreset = task.approval?.followUp?.canChange !== false;
+  const [changing, setChanging] = useState(!planned);
+  const usePreset = Boolean(planned) && !changing;
+  const allSections = task.memberships.flatMap((m) => m.sections);
+  const presetSectionName = presetSectionId ? (allSections.find((sec) => sec.id === presetSectionId)?.name ?? null) : null;
+  // The setup's section was removed from (or is no longer in) the task's projects: it can't be sent as is.
+  const presetSectionGone = planned === "move_section" && !presetSectionName;
   const [moreSteps, setMoreSteps] = useState(planned ? planned !== "complete" : (latest?.moreSteps ?? false));
   const [choice, setChoice] = useState<AfterApprovalChoice>(
     (planned ?? latest?.afterApproval) === "move_section" ? "move_section" : "notify",
@@ -134,7 +147,15 @@ export function SendForApprovalDialog({
   const canMove = sectionOptions.length > 0;
   const effectiveChoice: AfterApprovalChoice = canMove ? choice : "notify";
 
-  const draft: SendForApprovalDraft = { finalText, attachmentIds, moreSteps, choice: effectiveChoice, moveSectionId };
+  const draft: SendForApprovalDraft = usePreset
+    ? {
+        finalText,
+        attachmentIds,
+        moreSteps: planned !== "complete",
+        choice: planned === "move_section" ? "move_section" : "notify",
+        moveSectionId: planned === "move_section" ? presetSectionId : null,
+      }
+    : { finalText, attachmentIds, moreSteps, choice: effectiveChoice, moveSectionId };
   const problem = sendForApprovalProblem(draft);
   const shownProblem = tried ? problem : null;
 
@@ -151,14 +172,15 @@ export function SendForApprovalDialog({
     setTried(true);
     setError(null);
     if (problem) return;
-    const after = afterApprovalOf(moreSteps, effectiveChoice);
+    // With a preset, exactly what the setup chose (the server accepts its section from anyone who may send).
+    const after = afterApprovalOf(draft.moreSteps, draft.choice);
     run(async () => {
       const result = await sendForApproval(task.id, {
         finalText: finalText.trim(),
         attachmentIds,
-        moreSteps,
+        moreSteps: draft.moreSteps,
         afterApproval: after,
-        moveSectionId: after === "move_section" ? moveSectionId : null,
+        moveSectionId: after === "move_section" ? draft.moveSectionId : null,
       });
       if (result.error) {
         setError(result.error);
@@ -315,6 +337,31 @@ export function SendForApprovalDialog({
           </p>
         ) : null}
         {/* Batch 45: the choice shows for two-stage tasks too: it runs once the last stage approves. */}
+        {usePreset && planned ? (
+          <div className="text-sm text-zinc-700" data-when-approved-readonly="">
+            <p className="flex flex-wrap items-center gap-x-2 gap-y-1">
+              <span>
+                {externalReviewer ? "When everyone approves" : "When approved"}:{" "}
+                <b className="font-medium text-zinc-900">{followUpText(planned, presetSectionName)}</b>
+              </span>
+              {canChangePreset ? (
+                <button type="button" onClick={() => setChanging(true)} className="btn-ghost h-7 px-2 text-xs text-accent-700" data-when-approved-change="">
+                  Change
+                </button>
+              ) : null}
+            </p>
+            {presetSectionGone ? (
+              <p role="alert" className="mt-1 text-xs text-red-700">
+                The section chosen in the setup isn’t in this task’s projects anymore.{" "}
+                {canChangePreset ? "Change it to send." : "Ask the task’s creator or a project Owner to change it."}
+              </p>
+            ) : !canChangePreset ? (
+              <p className="mt-0.5 text-xs text-zinc-500" data-when-approved-locked="">
+                {FOLLOW_UP_LOCKED_NOTE}
+              </p>
+            ) : null}
+          </div>
+        ) : (
         <fieldset className="flex flex-col gap-2" data-when-approved="">
           <legend className="mb-1 text-sm text-zinc-600">{externalReviewer ? "When everyone has approved" : "When it’s approved"}</legend>
           <AfterChoice
@@ -365,6 +412,7 @@ export function SendForApprovalDialog({
             }}
           />
         </fieldset>
+        )}
 
         {shownProblem ? (
           <p id={`${ids}-problem`} role="alert" className="text-sm text-red-700">
@@ -383,7 +431,7 @@ export function SendForApprovalDialog({
           <button
             type="button"
             onClick={send}
-            disabled={pending || uploading || approverNames.length === 0}
+            disabled={pending || uploading || approverNames.length === 0 || (usePreset && presetSectionGone)}
             aria-disabled={Boolean(problem) || undefined}
             className="btn-primary"
           >

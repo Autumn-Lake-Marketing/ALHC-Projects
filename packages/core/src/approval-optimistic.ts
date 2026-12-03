@@ -3,7 +3,9 @@
 // Feedback / Rejection received, Withdraw, and Hand off change the card at once; the server's answer then
 // replaces it (the same rules as decide_approval, acknowledge_approval, withdraw_approval, and
 // hand_off_approval: Any one — the first approval decides; Everyone — every approver; Request changes /
-// Reject end the round and pause it until the feedback is marked received).
+// Reject end the round and send it back to the assignee). Dec 3 batch 47 (note 11): there's no "Feedback
+// received" step any more; `paused` still reads true after changes ("not sent again yet", as the database
+// says) and nothing waits on it. "acknowledge" stays for the release on main's data.
 
 import type { TaskApproval, TaskApprovalInfo } from "./api/task-pane/model";
 

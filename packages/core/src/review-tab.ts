@@ -392,8 +392,9 @@ export type NextStepFacts = {
   canActOnApproval: boolean;
   // The viewer may choose the approvers (an Editor, the task not completed): the setup's own gate.
   canChangeApprovers: boolean;
-  // The team round's changes / rejection is waiting to be marked read.
-  paused: boolean;
+  // Deprecated (Dec 3 batch 47, note 11): the changes / rejection wasn't sent again yet. No longer changes
+  // the next step (there's no "Mark feedback read" step); kept so older callers still type-check.
+  paused?: boolean;
   // First names of the approvers who asked for changes / rejected on the latest team round.
   teamDeciders: string[];
   // First name of the task's assignee, or null.
@@ -454,9 +455,7 @@ export function reviewNextStep(
   if (team && (team.state === "changes" || team.state === "rejected")) {
     const who = facts.teamDeciders.length ? andNames(facts.teamDeciders) : "The team";
     const verb = team.state === "rejected" ? "rejected this round" : "asked for changes";
-    if (facts.canActOnApproval && facts.paused) {
-      return { role: "team", tone: team.state === "rejected" ? "red" : "blue", text: `${who} ${verb}. Read the feedback, then upload a new version.`, action: { kind: "open_block", role: "team", label: "Mark feedback read" } };
-    }
+    // Dec 3 batch 47 (note 11): no "Mark feedback read" step: sending again marks it read (old paused tasks too).
     return {
       role: "team",
       tone: team.state === "rejected" ? "red" : "blue",

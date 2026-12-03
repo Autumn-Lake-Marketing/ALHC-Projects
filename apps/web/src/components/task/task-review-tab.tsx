@@ -246,7 +246,6 @@ export function TaskReviewTab({
         canSendOutside: reviewSendGate(task, memberId).allowed,
         canActOnApproval: canActOnApproval(task, memberId),
         canChangeApprovers: perms.canEdit && !task.completedAt,
-        paused: Boolean(task.approval?.paused),
         teamDeciders,
         assigneeName,
         fileCount: myFiles.length,

@@ -239,7 +239,17 @@ export type TaskApprovalInfo = {
   // The guided setup's follow-up (Nov 1 notes, batch 9a): what happens after approval (null = not chosen:
   // complete the task), its section, and whether approvers get due-date reminders. Ready for approval
   // starts from it. Null on a database without this release's update.
-  followUp?: { afterApproval: AfterApproval | null; sectionId: string | null; reminders: boolean } | null;
+  // Dec 3 batch 47 (note 4): `setBy` = who last chose the outcome (null = an automation, or before batch
+  // 47); `canChange` = whether the viewer may change it (approval_followup_changeable: no preset yet, or
+  // they're a project Owner, the task's creator, or the one who chose it). Ready for approval shows a
+  // preset read-only to everyone else.
+  followUp?: {
+    afterApproval: AfterApproval | null;
+    sectionId: string | null;
+    reminders: boolean;
+    setBy?: string | null;
+    canChange?: boolean;
+  } | null;
   approverIds: string[];
   mode: "any" | "all";
   dueOn: string | null;

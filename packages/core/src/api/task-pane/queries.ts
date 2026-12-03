@@ -821,13 +821,15 @@ const ROUND_STATUSES = new Set(["pending", "approved", "changes_requested", "rej
 // An approval task's approvers, settings, state, and rounds (each with its requests). Null on a database
 // without approval rounds.
 async function loadApprovalInfo(supabase: Db, taskId: string): Promise<TaskApprovalInfo | null> {
-  const [approvers, settings, rounds, requests, state, followUp] = await Promise.all([
+  const [approvers, settings, rounds, requests, state, followUp, changeable] = await Promise.all([
     supabase.from("task_approvers").select("profile_id, created_at").eq("task_id", taskId).is("deleted_at", null).order("created_at"),
     supabase.from("task_approval_settings").select("mode, due_on").eq("task_id", taskId).maybeSingle(),
     supabase.from("approval_rounds").select("*").eq("task_id", taskId).order("round_number", { ascending: false }),
     supabase.from("approval_requests").select("*").eq("task_id", taskId).not("round_id", "is", null).is("deleted_at", null).order("created_at"),
     supabase.rpc("task_approval_state", { target_task: taskId }),
-    supabase.from("task_approval_settings").select("after_approval, after_section_id, reminders").eq("task_id", taskId).maybeSingle(),
+    supabase.from("task_approval_settings").select("after_approval, after_section_id, reminders, followup_set_by").eq("task_id", taskId).maybeSingle(),
+    // Dec 3 batch 47 (note 4): may the viewer change the outcome? An error reads as no.
+    supabase.rpc("approval_followup_changeable", { target_task: taskId }),
   ]);
   if (approvers.error || rounds.error || state.error) return null;
   const followUpRow = followUp.error ? null : followUp.data;
@@ -870,6 +872,8 @@ async function loadApprovalInfo(supabase: Db, taskId: string): Promise<TaskAppro
               : null,
           sectionId: followUpRow?.after_section_id ?? null,
           reminders: followUpRow?.reminders ?? true,
+          setBy: followUpRow?.followup_set_by ?? null,
+          canChange: !changeable.error && changeable.data === true,
         },
     approverIds: (approvers.data ?? []).map((a) => a.profile_id),
     mode: settings.data?.mode === "all" ? "all" : "any",

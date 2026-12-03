@@ -5525,6 +5525,8 @@ export type Database = {
           after_approval?: string | null;
           after_section_id?: string | null;
           reminders?: boolean;
+          // Dec 3 batch 47 (note 4): who last chose the outcome (null = an automation, or before batch 47).
+          followup_set_by?: string | null;
         };
         Insert: {
           task_id: string;
@@ -5794,6 +5796,11 @@ export type Database = {
       // Oct 29 notes, batch 7 (item 52): the task's latest approval round is approved (the approval has
       // been given; since Nov 1 notes, batch 9a, still only its approvers complete it).
       approval_round_approved: {
+        Args: { target_task: string };
+        Returns: boolean;
+      };
+      // Dec 3 batch 47 (note 4): whether the caller may change what happens when it's approved.
+      approval_followup_changeable: {
         Args: { target_task: string };
         Returns: boolean;
       };

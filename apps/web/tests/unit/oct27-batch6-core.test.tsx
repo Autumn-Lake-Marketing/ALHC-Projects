@@ -39,8 +39,8 @@ test("only a pending approval keeps people from completing the task", () => {
   assert.equal(approvalOpen(null), false);
 });
 
-test("paused reads in plain words", () => {
-  assert.equal(approvalStatusText("changes_requested", true), "Changes requested · Paused");
+test("no Paused in the words (Dec 3 batch 47, note 11)", () => {
+  assert.equal(approvalStatusText("changes_requested", true), "Changes requested");
   assert.equal(approvalStatusText("rejected"), "Rejected");
 });
 
@@ -75,13 +75,13 @@ test("dependency shifting: Auto-shift, Ask me (default), Off", () => {
   assert.match(sql, /dependency_shift text not null default 'ask'/);
 });
 
-test("the approval badge says Not sent, and Paused when it is", () => {
+test("the approval badge says Not sent, and never Paused (Dec 3 batch 47, note 11)", () => {
   const notSent = renderToStaticMarkup(<ApprovalStatusBadge status="not_sent" />);
   assert.match(notSent, />Not sent</);
   const paused = renderToStaticMarkup(<ApprovalStatusBadge status="changes_requested" paused />);
   assert.match(paused, /Changes requested/);
-  assert.match(paused, /Paused/);
-  assert.match(paused, /title="Changes requested · Paused"/);
+  assert.doesNotMatch(paused, /Paused/);
+  assert.match(paused, /title="Changes requested"/);
 });
 
 test("a blocked task's completion control is a disabled lock that names its blockers", () => {

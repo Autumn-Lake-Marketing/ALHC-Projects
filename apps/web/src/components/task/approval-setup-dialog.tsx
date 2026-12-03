@@ -24,6 +24,7 @@ import {
 } from "@alhc/core/approval-setup";
 import { approvalPlanSummary, outsideName } from "@alhc/core/approval-track";
 import { planTrack } from "@alhc/core/approval-plan";
+import { effectiveMode, FOLLOW_UP_LOCKED_NOTE, showDecideMode } from "@alhc/core/approval-summary";
 import type { Profile } from "@alhc/core/api/people/model";
 import type { ReviewOrder, TaskDetail } from "@alhc/core/api/task-pane/model";
 import { hasRole } from "@alhc/core/roles";
@@ -45,6 +46,9 @@ import { TrackPills, weekdayDate } from "./approval-track";
 // reviewer share a column) and a plain-English summary — that follows every choice. New: the Order (team
 // first, then outside / at the same time), the outside reviewer's due date, and "When everyone has
 // approved" for two-stage tasks too (the step runs by itself once the last stage approves).
+// Dec 3 batch 47: "How they decide" shows only with two or more approvers (note 2; with one, "any" is
+// saved), and once the outcome is chosen only the task's creator, whoever chose it, or a project Owner may
+// change it (note 4: the cards read-only for everyone else; set_approval_followup refuses them too).
 
 const FOLLOW_UP_CARDS: Record<ApprovalFollowUp, { label: string; hint: string }> = {
   complete: { label: "Complete the task", hint: "Finishes it" },
@@ -189,7 +193,13 @@ export function ApprovalSetupDialog({
         .flatMap((m) =>
           m.sections.map((s) => ({ value: s.id, label: s.name, group: task.memberships.length > 1 ? m.projectName : undefined })),
         );
-  const sectionName = sectionOptions.find((o) => o.value === draft.sectionId)?.label ?? null;
+  const sectionName =
+    sectionOptions.find((o) => o.value === draft.sectionId)?.label ??
+    (draft.sectionId ? (task.memberships.flatMap((m) => m.sections).find((sec) => sec.id === draft.sectionId)?.name ?? null) : null);
+  // Note 4: a preset outcome the viewer may not change (approval_followup_changeable said no).
+  const followUpLocked = Boolean(info?.followUp?.afterApproval) && info?.followUp?.canChange === false;
+  // Note 2: one approver deciding is the same either way, so "any" is what's shown and saved.
+  const mode = effectiveMode(draft.approverIds.length, draft.mode);
   const namedReviewer = Boolean(reviewerEmail.trim());
   // Note 183: approvers plus an outside reviewer = two-stage.
   const twoStage = draft.approverIds.length > 0 && namedReviewer;
@@ -206,7 +216,7 @@ export function ApprovalSetupDialog({
     assigneeId: task.assigneeId,
     approverIds: draft.approverIds,
     approverNames: names,
-    mode: draft.mode,
+    mode,
     reviewer,
     reviewerDueOn,
     order,
@@ -216,7 +226,7 @@ export function ApprovalSetupDialog({
   });
   const summary = approvalPlanSummary({
     approverNames: names.map(firstName),
-    mode: draft.mode,
+    mode,
     reviewerName: twoStage && reviewer ? outsideName(reviewer) : null,
     order,
     after: draft.followUp,
@@ -256,7 +266,7 @@ export function ApprovalSetupDialog({
       const result = await setUpApprovalTask(task.id, {
         // A template's task that is still an approval (undoKind) keeps its kind; anything else becomes one now.
         fromKind: make ? task.kind : "approval",
-        approvers: { approverIds: draft.approverIds, mode: draft.mode, dueOn: draft.dueOn },
+        approvers: { approverIds: draft.approverIds, mode, dueOn: draft.dueOn },
         followUp: { followUp: draft.followUp, sectionId: draft.sectionId, reminders: draft.reminders },
         reviewer:
           reviewerChanged && (reviewerEmail.trim() || savedReviewer)
@@ -360,13 +370,15 @@ export function ApprovalSetupDialog({
           ) : null}
         </div>
 
-        <fieldset>
-          <legend className={LABEL}>How they decide</legend>
-          <div className="grid gap-2 sm:grid-cols-2">
-            <RadioCard name={`${ids}-mode`} checked={draft.mode === "any"} onChange={() => patch({ mode: "any" })} label="Any one" hint="The first approval is enough" />
-            <RadioCard name={`${ids}-mode`} checked={draft.mode === "all"} onChange={() => patch({ mode: "all" })} label="Everyone" hint="Every approver has to approve" />
-          </div>
-        </fieldset>
+        {showDecideMode(draft.approverIds.length) ? (
+          <fieldset data-decide-mode="">
+            <legend className={LABEL}>How they decide</legend>
+            <div className="grid gap-2 sm:grid-cols-2">
+              <RadioCard name={`${ids}-mode`} checked={draft.mode === "any"} onChange={() => patch({ mode: "any" })} label="Any one" hint="The first approval is enough" />
+              <RadioCard name={`${ids}-mode`} checked={draft.mode === "all"} onChange={() => patch({ mode: "all" })} label="Everyone" hint="Every approver has to approve" />
+            </div>
+          </fieldset>
+        ) : null}
 
         <div className="grid gap-3 sm:grid-cols-2">
           <div>
@@ -474,7 +486,7 @@ export function ApprovalSetupDialog({
           </>
         ) : null}
 
-        <fieldset data-when-approved="">
+        <fieldset data-when-approved="" data-follow-up-locked={followUpLocked ? "" : undefined} aria-describedby={followUpLocked ? `${ids}-after-locked` : undefined}>
           <legend className={LABEL}>{twoStage ? "When everyone has approved" : "When it’s approved"}</legend>
           {twoStage ? (
             <p role="note" className="mb-2 rounded-md border border-zinc-200 bg-zinc-50 px-3 py-2 text-xs text-zinc-700" data-two-stage-note="">
@@ -483,7 +495,7 @@ export function ApprovalSetupDialog({
           ) : null}
           <div className="grid gap-2 sm:grid-cols-3">
             {(Object.keys(FOLLOW_UP_CARDS) as ApprovalFollowUp[]).map((key) => {
-              const disabled = key === "move_section" && sectionOptions.length === 0;
+              const disabled = followUpLocked ? draft.followUp !== key : key === "move_section" && sectionOptions.length === 0;
               return (
                 <RadioCard
                   key={key}
@@ -492,12 +504,25 @@ export function ApprovalSetupDialog({
                   disabled={disabled}
                   onChange={() => patch({ followUp: key })}
                   label={FOLLOW_UP_CARDS[key].label}
-                  hint={disabled ? (task.isSubtask ? "Subtasks aren’t in sections" : "You can’t move it in its projects") : key === "move_section" && sectionName ? sectionName : FOLLOW_UP_CARDS[key].hint}
+                  hint={
+                    disabled && !followUpLocked
+                      ? task.isSubtask
+                        ? "Subtasks aren’t in sections"
+                        : "You can’t move it in its projects"
+                      : key === "move_section" && sectionName
+                        ? sectionName
+                        : FOLLOW_UP_CARDS[key].hint
+                  }
                 />
               );
             })}
           </div>
-          {draft.followUp === "move_section" && sectionOptions.length ? (
+          {followUpLocked ? (
+            <p id={`${ids}-after-locked`} className="mt-1.5 text-xs text-zinc-500" data-follow-up-locked-note="">
+              {FOLLOW_UP_LOCKED_NOTE}
+            </p>
+          ) : null}
+          {draft.followUp === "move_section" && sectionOptions.length && !followUpLocked ? (
             <SmartPicker
               label="Section"
               placeholder="Choose the section"
