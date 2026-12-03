@@ -13,8 +13,8 @@
 // add rows, and drop targets) are the caller's: this only lays them out, so selecting, adding, deleting,
 // and dragging inside a branch work exactly as before.
 
-import type { CSSProperties, DragEvent, ReactNode } from "react";
-import { CornerDownRight, GitFork } from "lucide-react";
+import { useEffect, useRef, useState, type CSSProperties, type DragEvent, type ReactNode } from "react";
+import { ChevronLeft, ChevronRight, CornerDownRight, GitFork } from "lucide-react";
 import { PATHS_MEET_LABEL } from "@alhc/core/form-fork";
 
 // `wide`: give this column more room side by side (the Questions tab, while one of its questions is open).
@@ -29,6 +29,35 @@ export function forkTracks(columns: { wide?: boolean }[], withAfter: boolean): s
 // How close to an edge (px) a drag has to be to scroll the strip, and how far one dragover scrolls it.
 const EDGE_SCROLL_ZONE = 40;
 const EDGE_SCROLL_STEP = 24;
+
+// Review fix (batch 47 screenshots): which ends of a sideways strip have more to show (pure, for the tests).
+// A column cut off at the right with no sign of a scroll (overlay scrollbars hide) read as a broken layout.
+export function stripOverflow(scrollLeft: number, clientWidth: number, scrollWidth: number): { left: boolean; right: boolean } {
+  return { left: scrollLeft > 1, right: scrollLeft + clientWidth < scrollWidth - 1 };
+}
+
+function useStripOverflow(enabled: boolean) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [more, setMore] = useState({ left: false, right: false });
+  useEffect(() => {
+    const strip = ref.current;
+    if (!enabled || !strip) return;
+    const update = () => {
+      const next = stripOverflow(strip.scrollLeft, strip.clientWidth, strip.scrollWidth);
+      setMore((prev) => (prev.left === next.left && prev.right === next.right ? prev : next));
+    };
+    update();
+    strip.addEventListener("scroll", update, { passive: true });
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(update);
+    observer?.observe(strip);
+    if (strip.firstElementChild) observer?.observe(strip.firstElementChild);
+    return () => {
+      strip.removeEventListener("scroll", update);
+      observer?.disconnect();
+    };
+  }, [enabled]);
+  return { ref, more };
+}
 
 export function FlowFork({
   forkLabel,
@@ -51,6 +80,11 @@ export function FlowFork({
   const last = columns.length - 1;
   // 2 columns always fit side by side above the stack width; 3+ may scroll, so the strip takes focus then.
   const mayScroll = columns.length > 2;
+  const { ref: stripRef, more } = useStripOverflow(mayScroll);
+  const scrollStrip = (direction: 1 | -1) => {
+    const strip = stripRef.current;
+    if (strip) strip.scrollBy({ left: direction * Math.max(160, strip.clientWidth * 0.8), behavior: "smooth" });
+  };
   return (
     <div className="@container/fork min-w-0" data-fork-of={forkId}>
       <div className="flex flex-col items-start @min-[36rem]/fork:items-center">
@@ -64,7 +98,9 @@ export function FlowFork({
         </p>
         <span aria-hidden className="hidden h-2.5 w-px bg-zinc-300 @min-[36rem]/fork:block" />
       </div>
+      <div className="relative">
       <div
+        ref={stripRef}
         role="group"
         aria-label={stripLabel}
         tabIndex={mayScroll ? 0 : undefined}
@@ -109,6 +145,34 @@ export function FlowFork({
             </div>
           ) : null}
         </div>
+      </div>
+      {/* More columns past an edge: a fade and a button that scrolls the strip (side by side only). */}
+      {more.left ? (
+        <div data-fork-more="left" className="pointer-events-none absolute inset-y-0 left-0 flex w-10 items-center bg-gradient-to-r from-white to-transparent">
+          <button
+            type="button"
+            onClick={() => scrollStrip(-1)}
+            aria-label="Show the paths to the left"
+            data-tooltip="More paths"
+            className="btn-icon pointer-events-auto size-7 rounded-full border border-zinc-200 bg-white shadow-sm"
+          >
+            <ChevronLeft className="size-4" />
+          </button>
+        </div>
+      ) : null}
+      {more.right ? (
+        <div data-fork-more="right" className="pointer-events-none absolute inset-y-0 right-0 flex w-10 items-center justify-end bg-gradient-to-l from-white to-transparent">
+          <button
+            type="button"
+            onClick={() => scrollStrip(1)}
+            aria-label="Show the paths to the right"
+            data-tooltip="More paths"
+            className="btn-icon pointer-events-auto size-7 rounded-full border border-zinc-200 bg-white shadow-sm"
+          >
+            <ChevronRight className="size-4" />
+          </button>
+        </div>
+      ) : null}
       </div>
       <div className="flex flex-col items-start @min-[36rem]/fork:items-center">
         <span aria-hidden className="hidden h-2.5 w-px bg-zinc-300 @min-[36rem]/fork:block" />

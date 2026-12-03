@@ -28,7 +28,7 @@ import { useTaskTemplates } from "@/components/project/task-templates-context";
 import { useNotify, useServerAction } from "@/components/toast";
 import { useApprovalAction } from "@/components/task/approval-action";
 import { withPendingSection } from "./pending-sections";
-import { usePendingCreates, withPendingCreate } from "@/lib/pending-creates";
+import { pendingShownElsewhere, usePendingCreates, withPendingCreate } from "@/lib/pending-creates";
 import { createSection, deleteSection, renameSection } from "@/lib/actions/projects";
 import { createTask } from "@/lib/actions/tasks";
 import { createTaskFromTemplate } from "@/lib/actions/templates";
@@ -348,6 +348,8 @@ export function PendingTaskRows({
     // Saved, but the page never showed it: say where it went instead of letting it vanish.
     onHidden: (entry) => {
       if (Boolean(entry.meta?.atTop) !== atTop) return;
+      // Review fix F24: it's on the page in another section (an automation moved it): nothing to say.
+      if (pendingShownElsewhere(entry, serverCopy)) return;
       notify(
         !atTop && morePages
           ? `Added “${entry.title}” at the end of this section. Show more to see it.`

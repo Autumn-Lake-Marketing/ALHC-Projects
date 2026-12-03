@@ -219,3 +219,16 @@ export function forkLayout(nodes: FlowNode[], answers: FormAnswers = {}): ForkIt
 export function hasFork(items: ForkItem[]): boolean {
   return items.some((item) => item.kind === "fork");
 }
+
+// Review fix (batch 47 screenshots): the most columns a top-level fork has, so the preview can widen enough
+// for three side by side (more scroll sideways). 0 without a fork.
+export function widestFork(items: ForkItem[]): number {
+  return items.reduce((most, item) => (item.kind === "fork" ? Math.max(most, item.columns.length) : most), 0);
+}
+
+// How wide the preview card may be: a form column without forks, wider with a fork, wider still when a fork
+// has three or more columns (3 × FORK_COLUMN_MIN_REM + two gaps + the card's padding ≈ 49.5rem: max-w-5xl).
+export function previewWidth(items: ForkItem[]): "form" | "fork" | "wide-fork" {
+  const widest = widestFork(items);
+  return widest >= 3 ? "wide-fork" : widest > 0 ? "fork" : "form";
+}
