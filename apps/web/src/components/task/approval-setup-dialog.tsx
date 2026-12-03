@@ -343,6 +343,8 @@ export function ApprovalSetupDialog({
             <li>
               <Popover
                 label="Add a team approver"
+                // The dialog opens on adding an approver, never on the × that removes the only one.
+                autoFocus
                 panelClassName="w-72 p-0"
                 buttonClassName="inline-flex h-7 items-center gap-1 rounded-full border border-dashed border-zinc-300 px-2.5 text-[13px] text-zinc-600 hover:border-zinc-400 hover:text-zinc-900 aria-expanded:border-zinc-400"
                 button={

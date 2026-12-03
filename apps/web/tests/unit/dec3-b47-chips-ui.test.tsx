@@ -227,7 +227,7 @@ test("6a: a comment posted on a file starts with a chip that opens it in the Rev
     commentTotal: 3,
   });
   const html = render(<TaskActivity task={t} profiles={people} memberId="avi" />);
-  assert.match(html, /<a href="\/attachments\/a1\?preview=1"[^>]*data-file-chip="a1" data-file-chip-task="t1"[^>]*>.*?Photo May 06 2026, 5 41 54 PM\.jpg<\/span><\/a>: Awesome this is so great very happy/);
+  assert.match(html, /<a href="\/attachments\/a1\?preview=1"[^>]*data-file-chip="a1" data-file-chip-task="t1"[^>]*>.*?Photo May 06 2026, 5 41 54 PM\.jpg<\/span><\/a><span class="sr-only">:<\/span> Awesome this is so great very happy/);
   assert.match(html, /Unknown\.png: stays text/);
   assert.equal((html.match(/data-file-chip="a1"/g) ?? []).length, 1, "an automation's comment isn't chipped");
 });

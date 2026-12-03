@@ -154,6 +154,8 @@ test("team pins are their own rows with their place on the file; the joined note
   assert.deepEqual(rows.map((r) => [r.key, r.text, r.pin?.x ?? null]), [
     [teamPinKey("p1"), "Bigger logo", 0.2],
     [teamPinKey("p2"), "Wrong blue", 0.6],
+    // Review fix (F6): the approver's round message shows too (once, after their pins).
+    ["teamnote:q1", "See the pins", null],
     ["team:q2", "Too dark", null],
   ]);
   assert.equal(rows[0].role, "team");

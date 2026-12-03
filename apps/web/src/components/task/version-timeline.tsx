@@ -88,13 +88,14 @@ function OutcomeLine({
   const notes = outcome.feedbackCount ? ` · ${outcome.feedbackCount} ${outcome.feedbackCount === 1 ? "note" : "notes"}` : "";
   return (
     <span
-      className="inline-flex max-w-full items-center gap-1 text-[11px] leading-4 text-zinc-600"
+      className="inline-flex max-w-full items-start gap-1 text-[11px] leading-4 text-zinc-600"
       title={outcome.handoffNote ? `“${outcome.handoffNote}”` : undefined}
       data-version-outcome={outcome.role}
       data-version-outcome-status={outcome.status}
     >
       <RoleTag role={outcome.role} small />
-      <span className="truncate">
+      {/* Wraps on a narrow pane (a phone): "Sam · Requested changes · 2 notes" is never cut. */}
+      <span className="min-w-0 break-words">
         <span className="font-medium text-zinc-800">{who}</span> · {word}
         {notes}
       </span>
@@ -222,7 +223,7 @@ export function VersionTimeline({
                       {p.status}
                     </span>
                   </span>
-                  <span className="block truncate text-xs text-zinc-500">
+                  <span className="block text-xs break-words text-zinc-500" data-version-sent="">
                     {by ? `Sent by ${by} · ` : "Sent "}
                     <LocalDay iso={p.sentAt} />
                     {p.finalText ? ` · “${p.finalText}”` : ""}

@@ -615,10 +615,17 @@ function ApprovalPanel({
   const waitingNames = roundOpen
     ? (latest?.requests ?? []).filter((r) => r.status === "pending").map((r) => nameOf(r.approverId, true))
     : [];
-  const badge: { text: string; tone: "blue" | "green" | "amber" | "red" | "grey"; icon: "clock" | "check" | "back" | "x" | "dot" } =
+  // `detail` (the approval due date) is kept whole: on a narrow card the pill wraps before it, never cuts it.
+  const badge: {
+    text: string;
+    detail?: string;
+    tone: "blue" | "green" | "amber" | "red" | "grey";
+    icon: "clock" | "check" | "back" | "x" | "dot";
+  } =
     status === "pending"
       ? {
-          text: `${myTurn ? "Waiting on you" : `Waiting on ${waitingNames.length ? joinNames(waitingNames) : joinNames(approverNames)}`}${settings.dueOn ? ` · ${dueOverdue ? "overdue" : "due"} ${formatDueDate(settings.dueOn)}` : ""}`,
+          text: myTurn ? "Waiting on you" : `Waiting on ${waitingNames.length ? joinNames(waitingNames) : joinNames(approverNames)}`,
+          detail: settings.dueOn ? `${dueOverdue ? "overdue" : "due"} ${formatDueDate(settings.dueOn)}` : undefined,
           tone: "blue",
           icon: "clock",
         }
@@ -657,11 +664,21 @@ function ApprovalPanel({
         </h3>
         <span className="flex min-w-0 max-w-full items-center gap-1">
           <span
-            className={`inline-flex min-w-0 max-w-full items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-medium whitespace-nowrap ${BADGE_CLASS[badge.tone]}`}
+            className={`inline-flex min-w-0 max-w-full items-center gap-1 rounded-[11px] px-2.5 py-0.5 text-xs leading-4 font-medium ${BADGE_CLASS[badge.tone]}`}
             data-approval-pill=""
           >
             <BadgeIcon className="size-3 shrink-0" aria-hidden />
-            <span className="truncate">{badge.text}</span>
+            <span className="min-w-0 break-words">
+              {badge.text}
+              {badge.detail ? (
+                <>
+                  {" "}
+                  <span className="whitespace-nowrap" data-approval-pill-detail="">
+                    · {badge.detail}
+                  </span>
+                </>
+              ) : null}
+            </span>
           </span>
           <InfoHint label="Approval details">
             <InfoRows rows={infoRows} />

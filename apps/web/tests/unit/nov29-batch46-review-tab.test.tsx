@@ -272,7 +272,8 @@ test("the approver's own decision sits under the feedback; no separate file comm
   assert.ok(feedback > 0 && feedback < mine);
   // Dec 3 batch 47 (note 8): one decision panel; the approver comments through pins and its message.
   assert.doesNotMatch(html, /data-review-comment-box=/);
-  assert.match(html, /data-review-action="review"/);
+  // Dec 3 batch 47 (review fix): the panel is open below, so the status line offers no "Review the files".
+  assert.doesNotMatch(html, /data-review-action="review"/);
   // The header's file switcher moves between the files (the panel has none of its own).
   assert.match(html, /data-review-file-switch=""/);
 });
