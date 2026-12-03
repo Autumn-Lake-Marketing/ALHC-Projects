@@ -170,8 +170,17 @@ begin
   ) then
     return;
   end if;
+  -- The project the DM is about, as inbox_item_muted reads it: the task's (for this person), else the
+  -- item's own, a project message's, or a status update's. Kept on the row so the send-time check applies
+  -- project mutes (and the Mute this project link works) for messages and status updates too.
   if item.task_id is not null then
     target_project := public.comment_email_project(item.recipient_id, item.task_id);
+  else
+    target_project := coalesce(
+      item.project_id,
+      (select m.project_id from public.project_messages m where m.id = item.message_id),
+      (select u.project_id from public.project_status_updates u where u.id = item.status_update_id)
+    );
   end if;
   if not public.notification_should_send(item.recipient_id, category, item.task_id, target_project, 'slack') then
     return;
@@ -212,9 +221,13 @@ set search_path = ''
 as $$
 declare
   t public.tasks;
+  item public.inbox_items;
 begin
   if row_in.created_at < now() - interval '1 day' then
     return 'Not sent: more than a day late';
+  end if;
+  if not public.profile_is_allowlisted(row_in.profile_id) then
+    return 'Not sent: they no longer have access to ALHC Projects';
   end if;
   if not exists (
     select 1 from public.slack_user_links l
@@ -237,6 +250,39 @@ begin
     if t.id is null or t.deleted_at is not null or public.profile_task_role(row_in.profile_id, t.id) is null then
       return 'Not sent: they can no longer open the task';
     end if;
+  end if;
+  -- The same checks the email path makes (notification_email_block_reason): still an approver, and the
+  -- message / status update still there and openable.
+  if row_in.payload ->> 'event' = 'approver_added' and not exists (
+    select 1 from public.task_approvers a
+    where a.task_id = row_in.task_id and a.profile_id = row_in.profile_id and a.deleted_at is null
+  ) then
+    return 'Not sent: no longer an approver of this task';
+  end if;
+  select * into item from public.inbox_items i where i.id = row_in.inbox_item_id;
+  if item.message_id is not null and not exists (
+    select 1 from public.project_messages m
+    join public.project_messages th on th.id = coalesce(m.thread_id, m.id) and th.deleted_at is null
+    where m.id = item.message_id and m.deleted_at is null
+      and public.profile_project_role(row_in.profile_id, m.project_id) is not null
+  ) then
+    return 'Not sent: the message was removed or can no longer be opened';
+  end if;
+  if item.team_message_id is not null and not exists (
+    select 1 from public.team_messages m
+    join public.team_messages th on th.id = coalesce(m.thread_id, m.id) and th.deleted_at is null
+    join public.teams te on te.id = m.team_id and te.deleted_at is null
+    where m.id = item.team_message_id and m.deleted_at is null
+  ) then
+    return 'Not sent: the message was removed';
+  end if;
+  if item.status_update_id is not null and not exists (
+    select 1 from public.project_status_updates u
+    join public.projects pr on pr.id = u.project_id and pr.deleted_at is null
+    where u.id = item.status_update_id
+      and public.profile_project_role(row_in.profile_id, u.project_id) is not null
+  ) then
+    return 'Not sent: they can no longer open this project';
   end if;
   if row_in.inbox_item_id is not null and exists (
     select 1 from public.inbox_items i where i.id = row_in.inbox_item_id and i.read_at is not null
