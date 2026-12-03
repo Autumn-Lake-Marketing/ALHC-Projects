@@ -9,11 +9,15 @@
 //      outside reviewer's pins. A pin and its comment light up together, whichever is clicked; Esc lets go.
 //      A pending team approver's per-file review sits under the feedback; the comment box comes last, so
 //      writing never hides what the reviewers said.
-//   3. Collapsed history: the round's files with each reviewer's state, and every round, newest first.
+//   3. Collapsed history: the round's files with each reviewer's state, and every round, newest first —
+//      since batch 47 (note 10) as a version timeline (version-timeline.tsx); a point shows that round here.
+// Batch 47 (notes 6a, 9): a file chip elsewhere (a comment, a task's name, the pane's history) opens this tab
+// on its file, round, and comment or pin (`focus`, from review-focus.ts); an older round says so, with a way
+// back to the latest.
 // Two columns when the pane is wide, stacked (feedback first) in the side pane and on phones. ← / → move
 // between files. Nothing here decides anything: the approval logic is the database's and the step track's.
 
-import { useEffect, useId, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from "react";
 import { Check, ChevronDown, ChevronLeft, ChevronRight, CircleDot, Clock, FileText, Lock, MessageSquare, Send, Upload } from "lucide-react";
 import { approvalTrack, type ApprovalTrack, type TrackStep } from "@alhc/core/approval-track";
 import { approverReviewFiles } from "@alhc/core/approver-review";
@@ -27,19 +31,18 @@ import {
   feedbackFirst,
   fileCommentBody,
   fileComments,
-  mergeReviewRounds,
+  latestRoundKey,
   outsideFileChip,
   outsidePinKey,
   pinnedCommentKeys,
   toggleHighlight,
   reviewFileLabel,
   reviewNextStep,
-  reviewTabFiles,
+  reviewTabFilesFor,
   stepFile,
   teamFileChip,
   type FileChip,
   type FileComment,
-  type MergedRound,
   type NextStep,
   type ReviewHighlight,
   type ReviewTabFile,
@@ -51,13 +54,17 @@ import { TalkButton, DictationInterim } from "@/components/dictation-button";
 import { textareaTarget, useDictation } from "@/lib/dictation";
 import { useServerAction } from "@/components/toast";
 import { addComment } from "@/lib/actions/comments";
-import { loadTaskReviews } from "@/lib/actions/reviews";
 import { formatDueDate } from "@/lib/dates";
 import { addPendingComment, dropPendingComment, settlePendingComment } from "./pending-comments-store";
 import { ApproverReview } from "./approver-review";
 import { RoleTag } from "./approval-track";
 import { requestApprovalAction } from "./approval-action";
-import { reviewsReloaded, useReviewEvents } from "./review-events";
+import { FeedbackSubtaskButton } from "./feedback-subtask";
+import type { ReviewFocus } from "./review-focus";
+import { canAddSubtask } from "./task-subtasks";
+import { useOutsideRounds } from "./use-outside-rounds";
+import { VersionTimeline } from "./version-timeline";
+import { versionTimeline } from "@alhc/core/version-timeline";
 import { SendReviewDialog } from "./send-review-dialog";
 import { canActOnApproval } from "./task-approval-banner";
 
@@ -90,6 +97,7 @@ export function TaskReviewTab({
   memberId,
   onGoToStep,
   initialOutsideRounds,
+  focus = null,
 }: {
   task: TaskDetail;
   profiles: Profile[];
@@ -98,6 +106,8 @@ export function TaskReviewTab({
   onGoToStep?: (role: "team" | "outside") => void;
   // The outside reviewer's rounds when the caller already has them (the tests); else they load here.
   initialOutsideRounds?: TaskReviewRound[];
+  // Batch 47: a file chip's request (a new `seq` each time): the file, its round, and what to light up.
+  focus?: (ReviewFocus & { seq: number }) | null;
 }) {
   const profilesById = new Map(profiles.map((p) => [p.id, p]));
   const nameOf = (id: string) => {
@@ -113,31 +123,19 @@ export function TaskReviewTab({
 
   // The outside reviewer's rounds (files, pins), as the Reviews tab reads them; reloaded after a review is
   // sent, sent again, or withdrawn in this browser (review-events.ts), and when the task changes.
-  const [rounds, setRounds] = useState<TaskReviewRound[] | null | undefined>(initialOutsideRounds ?? (hasOutside ? undefined : []));
-  const { version } = useReviewEvents(task.id);
-  useEffect(() => {
-    if (!hasOutside) return;
-    let live = true;
-    const startedAt = version;
-    loadTaskReviews(task.id)
-      .then((loaded) => {
-        if (!live) return;
-        setRounds(loaded ?? []);
-        reviewsReloaded(task.id, startedAt);
-      })
-      // A failed reload keeps what's on screen (the reviewer's pins don't vanish); nothing loaded yet = say so.
-      .catch(() => live && setRounds((current) => current ?? null));
-    return () => {
-      live = false;
-    };
-  }, [task.id, task.commentTotal, task.attachments.length, version, hasOutside]);
-  const outsideRounds = rounds ?? [];
+  const rounds = useOutsideRounds(task, hasOutside, initialOutsideRounds);
+  const outsideRounds = useMemo(() => rounds ?? [], [rounds]);
   const loadingOutside = hasOutside && rounds === undefined;
 
-  const files = reviewTabFiles(teamRounds, outsideRounds, task.attachments);
+  // Batch 47: the round on screen (null = the latest); a history point or a file chip picks another.
+  const [roundKey, setRoundKey] = useState<string | null>(focus?.roundKey ?? null);
+  const latestKey = latestRoundKey(teamRounds, outsideRounds, task.attachments);
+  const files = reviewTabFilesFor(roundKey, teamRounds, outsideRounds, task.attachments);
+  const viewingKey = roundKey && files.length ? roundKey : latestKey;
+  const olderRound = Boolean(roundKey && viewingKey === roundKey && roundKey !== latestKey);
   const labels = files.map((f, i) => reviewFileLabel(f.name, i, f.contentType));
-  const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [highlight, setHighlight] = useState<ReviewHighlight>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(focus?.attachmentId ?? null);
+  const [highlight, setHighlight] = useState<ReviewHighlight>(focus?.highlightKey ? { key: focus.highlightKey, from: "link" } : null);
   const [sendingOutside, setSendingOutside] = useState(false);
   const index = Math.max(0, files.findIndex((f) => f.attachmentId === selectedId));
   const selected = files[index] ?? null;
@@ -147,6 +145,18 @@ export function TaskReviewTab({
     setHighlight(null);
   };
 
+  // A file chip's request: its round, its file, and the comment or pin it's about (the tab mounts with it
+  // when it was just opened, else takes it here). An outside pin lights up once the outside rounds are here:
+  // the highlight is kept and counts only while its comment is on the shown file (`active` below).
+  const lastFocus = useRef<number | null>(focus?.seq ?? null);
+  useEffect(() => {
+    if (!focus || lastFocus.current === focus.seq) return;
+    lastFocus.current = focus.seq;
+    setRoundKey(focus.roundKey ?? null);
+    setSelectedId(focus.attachmentId);
+    setHighlight(focus.highlightKey ? { key: focus.highlightKey, from: "link" } : null);
+  }, [focus]);
+
   const previewRef = useRef<HTMLDivElement>(null);
   const decisionId = `review-my-decision-${task.id}`;
 
@@ -154,13 +164,15 @@ export function TaskReviewTab({
   const roundFileNames = (round: Pick<ApprovalRound, "attachmentIds">) =>
     round.attachmentIds.flatMap((id) => task.attachments.filter((a) => a.id === id).map((a) => a.fileName));
 
-  // The viewer's open decision on a round with files: reviewed file by file here.
+  // The viewer's open decision on a round with files: reviewed file by file here (on the latest round only).
   const perms = taskPermissions(task);
-  const myRequest =
+  const myDecision =
     latest?.status === "pending" && perms.canComment
       ? (latest.requests.find((r) => r.approverId === memberId && r.status === "pending") ?? null)
       : null;
-  const myFiles = myRequest && latest ? approverReviewFiles(latest, task.attachments) : [];
+  const myFiles = myDecision && latest ? approverReviewFiles(latest, task.attachments) : [];
+  // The per-file review shows only while the latest round is on screen (batch 47).
+  const myRequest = olderRound ? null : myDecision;
 
   const teamName = teamStep
     ? teamStep.personIds.length === 0
@@ -186,17 +198,34 @@ export function TaskReviewTab({
     ? feedbackFirst(fileComments(selected, teamRounds, outsideRounds, { nameOf, roundFileNames, comments: task.comments }))
     : [];
   const pinnedKeys = pinnedCommentKeys(comments, pins.map((p) => p.key));
-  // A highlight whose pin isn't on the shown file any more (a newer round loaded) lets go.
-  const active = highlight && pinnedKeys.has(highlight.key) ? highlight : null;
+  // A highlight whose pin isn't on the shown file any more (a newer round loaded) lets go. One that came
+  // from a file chip may be a comment without a pin (batch 47).
+  const active =
+    highlight && (pinnedKeys.has(highlight.key) || (highlight.from === "link" && comments.some((c) => c.key === highlight.key)))
+      ? highlight
+      : null;
 
   // The first Esc lets go of a highlighted pin (wherever the focus is), the next one is the pane's: this
   // listener on the document runs before the pane's on the window, which skips a handled Escape.
   // A pin picked on the file brings its comment into view; a comment picked brings its pin into view.
   useEffect(() => {
-    if (!highlight) return;
+    if (!highlight || highlight.from === "link") return;
     if (highlight.from === "pin") scrollIntoViewGently(document.getElementById(reviewCommentDomId(task.id, highlight.key)));
     else scrollIntoViewGently(previewRef.current?.querySelector(`[data-pin-key="${CSS.escape(highlight.key)}"]`) ?? null);
   }, [highlight, task.id]);
+  // From a file chip (batch 47): the comment into view in the pane, and its pin (if any) within the preview
+  // only — once the comment is on screen (an outside pin's comment arrives with the outside rounds).
+  const activeLink = active?.from === "link" ? active.key : null;
+  useEffect(() => {
+    if (!activeLink) return;
+    scrollIntoViewGently(document.getElementById(reviewCommentDomId(task.id, activeLink)));
+    const box = previewRef.current;
+    const pin = box?.querySelector<HTMLElement>(`[data-pin-key="${CSS.escape(activeLink)}"]`);
+    if (box && pin) {
+      const top = pin.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop;
+      box.scrollTop = Math.max(0, top - box.clientHeight / 2);
+    }
+  }, [activeLink, task.id]);
 
   const hasHighlight = active !== null;
   useEffect(() => {
@@ -232,7 +261,9 @@ export function TaskReviewTab({
     );
   }
 
-  const merged = mergeReviewRounds(teamRounds, outsideRounds, nameOf);
+  const points = versionTimeline(teamRounds, outsideRounds, task.attachments, nameOf);
+  const viewingPoint = olderRound ? (points.find((p) => p.key === roundKey) ?? null) : null;
+  const canSubtask = canAddSubtask(task);
   const outsideAnswered = outsideStep?.state === "done" || outsideStep?.state === "changes" || outsideRounds.some((r) => r.decidedAt);
 
   // The one status line.
@@ -242,7 +273,7 @@ export function TaskReviewTab({
     .map((r) => firstName(nameOf(r.approverId)));
   const next: NextStep | null = track
     ? reviewNextStep(track, {
-        myDecision: Boolean(myRequest),
+        myDecision: Boolean(myDecision),
         canSendOutside: reviewSendGate(task, memberId).allowed,
         canActOnApproval: canActOnApproval(task, memberId),
         canChangeApprovers: perms.canEdit && !task.completedAt,
@@ -256,9 +287,13 @@ export function TaskReviewTab({
     const action = step.action;
     if (!action) return;
     if (action.kind === "review") {
-      const el = document.getElementById(decisionId);
-      scrollIntoViewGently(el);
-      el?.focus({ preventScroll: true });
+      // Back on the latest round first (an older one may be on screen), then to the viewer's review.
+      setRoundKey(null);
+      requestAnimationFrame(() => {
+        const el = document.getElementById(decisionId);
+        scrollIntoViewGently(el);
+        el?.focus({ preventScroll: true });
+      });
     } else if (action.kind === "send_outside") {
       setSendingOutside(true);
     } else if (action.kind === "team_send" || action.kind === "team_setup") {
@@ -270,10 +305,12 @@ export function TaskReviewTab({
     }
   }
 
-  // The round the shown file was sent in ("Round 2 version").
-  const fileRound = selected
-    ? (teamRounds.find((r) => r.attachmentIds.includes(selected.attachmentId))?.number ?? outsideRoundForFile?.round ?? null)
-    : null;
+  // The round the shown file was sent in ("Round 2 version"): the round on screen when an older one is.
+  const fileRound = viewingPoint
+    ? viewingPoint.round
+    : selected
+      ? (teamRounds.find((r) => r.attachmentIds.includes(selected.attachmentId))?.number ?? outsideRoundForFile?.round ?? null)
+      : null;
 
   const selectComment = (key: string) => setHighlight((current) => toggleHighlight(current, key, "comment"));
 
@@ -291,6 +328,21 @@ export function TaskReviewTab({
           nameOf={nameOf}
           onAction={() => runAction(next)}
         />
+      ) : null}
+
+      {viewingPoint ? (
+        <div
+          className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-lg border border-zinc-200 bg-zinc-50 px-3 py-2 text-[13px] text-zinc-700"
+          role="status"
+          data-review-older-round={viewingPoint.key}
+        >
+          <span className="min-w-0 flex-1">
+            Viewing <b className="font-semibold text-zinc-900">Round {viewingPoint.round} · v{viewingPoint.version}</b>, an older version.
+          </span>
+          <button type="button" onClick={() => setRoundKey(null)} className="btn-secondary h-7 px-2.5 text-xs" data-review-back-latest="">
+            Back to the latest
+          </button>
+        </div>
       ) : null}
 
       <div className="mt-3.5 grid gap-[18px] @min-[44rem]/review:grid-cols-[minmax(0,1fr)_minmax(0,0.9fr)]" data-review-main="">
@@ -337,6 +389,19 @@ export function TaskReviewTab({
                   pinned={pinnedKeys.has(c.key)}
                   active={active?.key === c.key}
                   onSelect={() => selectComment(c.key)}
+                  subtask={
+                    // Batch 47: feedback on any round becomes a subtask here (the pane's history no longer quotes it).
+                    canSubtask && selected && c.role !== "comment" ? (
+                      <FeedbackSubtaskButton
+                        task={task}
+                        feedback={c.text}
+                        from={c.authorName}
+                        file={{ id: selected.attachmentId, name: selected.name }}
+                        roundKey={roundKeyOfComment(c, teamRounds)}
+                        className="-ml-1.5"
+                      />
+                    ) : null
+                  }
                 />
               ))}
             </ol>
@@ -471,17 +536,21 @@ export function TaskReviewTab({
             </ul>
           </Disclosure>
         ) : null}
-        {merged.length || loadingOutside ? (
-          <Disclosure label="History" count={merged.length ? merged.length : null} countWord={merged.length === 1 ? "round" : "rounds"} dataKey="history">
-            {merged.length ? (
-              <ul className="space-y-1.5" data-review-rounds="">
-                {merged.map((r) => (
-                  <RoundRow key={r.key} round={r} nameOf={nameOf} />
-                ))}
-              </ul>
-            ) : (
-              <span className="skeleton block h-9 w-full rounded-lg" aria-hidden />
-            )}
+        {points.length || loadingOutside ? (
+          <Disclosure label="History" count={points.length ? points.length : null} countWord={points.length === 1 ? "round" : "rounds"} dataKey="history">
+            <VersionTimeline
+              points={points}
+              viewingKey={viewingKey}
+              nameOf={(id) => (id ? nameOf(id) : "Someone")}
+              memberId={memberId}
+              loading={loadingOutside}
+              onOpen={(p) => {
+                setRoundKey(p.key === latestKey ? null : p.key);
+                setSelectedId(p.files.find((f) => !f.removed)?.id ?? null);
+                setHighlight(null);
+                scrollIntoViewGently(document.getElementById(`review-feedback-${task.id}`));
+              }}
+            />
           </Disclosure>
         ) : null}
         {rounds === null ? (
@@ -589,12 +658,14 @@ function CommentRow({
   pinned,
   active,
   onSelect,
+  subtask = null,
 }: {
   comment: FileComment;
   domId: string;
   pinned: boolean;
   active: boolean;
   onSelect: () => void;
+  subtask?: ReactNode;
 }) {
   const badge = (
     <span
@@ -635,11 +706,13 @@ function CommentRow({
           {body}
         </button>
       ) : (
-        <div className={row}>
+        // Lit up when a file chip elsewhere pointed here (batch 47).
+        <div className={`${row} ${active ? (c.role === "outside" ? "bg-amber-50 ring-1 ring-amber-300" : "bg-accent-50 ring-1 ring-accent-200") : ""}`}>
           {badge}
           {body}
         </div>
       )}
+      {subtask ? <div className="pl-[38px]">{subtask}</div> : null}
     </li>
   );
 }
@@ -761,22 +834,18 @@ function StripFile({
   );
 }
 
-// A past or current round in the history list: its outcome in plain text (the status line above says what
-// happens next; this is the record).
-function RoundRow({ round, nameOf }: { round: MergedRound; nameOf: (id: string) => string }) {
-  return (
-    <li className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-lg px-2.5 py-1.5 text-[12.5px] odd:bg-zinc-50" data-review-round={round.role}>
-      <b className="font-semibold text-zinc-900">Round {round.number}</b>
-      <RoleTag role={round.role} small />
-      <span className="min-w-0 text-zinc-500">
-        sent <LocalDay iso={round.sentAt} />
-        {round.sentBy ? ` by ${nameOf(round.sentBy)}` : ""} · {round.fileCount} {round.fileCount === 1 ? "file" : "files"}
-      </span>
-      <span className="ml-auto text-xs whitespace-nowrap text-zinc-600" data-review-round-outcome={round.tone}>
-        {round.status}
-      </span>
-    </li>
-  );
+// The round a comment was made in, as a round key (a feedback subtask's chip opens that round).
+function roundKeyOfComment(c: FileComment, teamRounds: readonly ApprovalRound[]): string | null {
+  if (c.role === "team") {
+    const requestId = c.key.slice("team:".length);
+    const round = teamRounds.find((r) => r.requests.some((q) => q.id === requestId));
+    return round ? `team:${round.id}` : null;
+  }
+  if (c.role === "outside") {
+    const reviewId = c.key.split(":")[1];
+    return reviewId ? `outside:${reviewId}` : null;
+  }
+  return null;
 }
 
 // A comment on the shown file: an ordinary task comment that starts with the file's stored name. It shows

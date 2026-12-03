@@ -372,7 +372,7 @@ test("166: Create subtask names it feedback first, then the file — and knows s
   assert.match(made("logo.png: Do better"), /Subtask created/, "one made before note 166");
   assert.ok(!/Subtask created/.test(made("Something else")));
   const source = fs.readFileSync(new URL("../../src/components/task/feedback-subtask.tsx", import.meta.url), "utf8");
-  assert.match(source, /feedbackSubtaskNotes\(\{ feedback, from, link: taskLink\(task\), asset, origin \}\)/, "the description carries the file's id");
+  assert.match(source, /feedbackSubtaskNotes\(\{ feedback, from, link: taskLink\(task\), asset, origin, roundKey \}\)/, "the description carries the file's id");
 });
 
 const people = [{ id: "dana", name: "Dana Lee", email: "dana@example.com" }];
@@ -406,10 +406,11 @@ test("166: the file in a name is a chip that opens it; @person chips still work 
 
 test("166: the subtask's pane title and the parent's subtask list draw the chip (by id from the description, by name from the parent's files)", () => {
   const pane = fs.readFileSync(new URL("../../src/components/task/task-detail-panel.tsx", import.meta.url), "utf8");
-  assert.match(pane, /titleAssetsFor\(task\.notes, task\.attachments\.map/);
+  // Batch 47 (note 9): the description's files open in the parent's Review tab, the task's own in its own.
+  assert.match(pane, /titleAssetsFor\(\s*task\.notes,\s*task\.attachments\.map\(\(a\) => \(\{ id: a\.id, name: a\.fileName, contentType: a\.contentType, taskId: task\.id \}\)\),\s*task\.parentTaskId \?\? task\.id,/);
   assert.match(pane, /<TaskTitleText title=\{title\} people=\{people\} assets=\{assets\} \/>/);
   const list = fs.readFileSync(new URL("../../src/components/task/task-subtasks.tsx", import.meta.url), "utf8");
-  assert.match(list, /task\.attachments\.map\(\(a\) => \(\{ id: a\.id, name: a\.fileName, contentType: a\.contentType \}\)\)/);
+  assert.match(list, /task\.attachments\.map\(\(a\) => \(\{ id: a\.id, name: a\.fileName, contentType: a\.contentType, taskId: task\.id \}\)\)/);
   assert.match(list, /<TaskTitleText title=\{subtask\.title\} people=\{people\} assets=\{assets\} \/>/);
   assert.match(assetRefLine({ id: FILE, name: "logo.png" }), /^File: logo\.png \(\/attachments\//);
 });

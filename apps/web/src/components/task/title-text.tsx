@@ -6,8 +6,10 @@ import { createContext, useContext, useMemo, type ReactNode } from "react";
 import { personHref } from "@alhc/core/people";
 import { titleMentionSegments, type TitlePerson } from "@alhc/core/title-mentions";
 import { titleAssetSegments, type TitleAsset } from "@alhc/core/title-assets";
-import { previewKind } from "@alhc/core/attachment-preview";
-import { FileTypeIcon } from "./file-type-icon";
+import { FileChip, TITLE_ASSET_CHIP, assetChipHref } from "./file-chip";
+
+// Batch 47: the file chip lives in file-chip.tsx (it opens the Review tab); these stay importable from here.
+export { TITLE_ASSET_CHIP, assetChipHref };
 
 // Nov 4 notes (batch 27, 162): everyone in the workspace by name, provided once by the app layout, so a
 // task name's "@Dana Lee" can be drawn as a chip wherever the name shows (rows, cards, the pane).
@@ -22,16 +24,6 @@ export function usePeopleDirectory(): readonly TitlePerson[] {
 }
 
 export const TITLE_MENTION_CHIP = "rounded bg-accent-50 px-1 font-medium text-accent-700 decoration-accent-300 hover:bg-accent-100 hover:underline";
-
-// Nov 5 note 166: a file named in a task's name (a subtask made from feedback on it) is a chip that opens
-// the file, drawn like the person chips.
-export const TITLE_ASSET_CHIP =
-  "inline-flex max-w-full items-baseline gap-1 rounded bg-zinc-100 px-1 font-medium text-zinc-800 decoration-zinc-400 hover:bg-zinc-200 hover:underline";
-
-// Where a file chip goes: images and PDFs open in the browser's viewer, anything else downloads.
-export function assetChipHref(asset: TitleAsset): string {
-  return previewKind(asset.name, asset.contentType ?? null) ? `/attachments/${asset.id}?preview=1` : `/attachments/${asset.id}`;
-}
 
 type Segment =
   | { kind: "text"; text: string }
@@ -88,37 +80,18 @@ export function TaskTitleText({
   );
 }
 
+// Nov 5 note 166: a file named in a task's name (a subtask made from feedback on it) is a chip. Batch 47
+// (note 9): it opens the file in the Review tab of the task that holds it (a feedback subtask's parent).
 function AssetChip({ asset, text, nested }: { asset: TitleAsset; text: string; nested: boolean }) {
-  const href = assetChipHref(asset);
-  const label = `Open ${asset.name}`;
-  const body = (
-    <>
-      <FileTypeIcon fileName={asset.name} contentType={asset.contentType ?? null} className="size-[0.9em] self-center" />
-      <span className="truncate">{text}</span>
-    </>
-  );
-  if (!nested) {
-    return (
-      <a href={href} target="_blank" rel="noopener noreferrer" data-title-asset={asset.id} title={label} className={TITLE_ASSET_CHIP}>
-        {body}
-      </a>
-    );
-  }
   return (
-    <span
-      role="link"
-      tabIndex={-1}
-      data-title-asset={asset.id}
-      title={label}
-      onClick={(e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        window.open(href, "_blank", "noopener,noreferrer");
-      }}
-      className={`cursor-pointer ${TITLE_ASSET_CHIP}`}
-    >
-      {body}
-    </span>
+    <FileChip
+      file={asset}
+      taskId={asset.taskId ?? null}
+      roundKey={asset.roundKey ?? null}
+      text={text}
+      nested={nested}
+      dataTitleAsset
+    />
   );
 }
 
