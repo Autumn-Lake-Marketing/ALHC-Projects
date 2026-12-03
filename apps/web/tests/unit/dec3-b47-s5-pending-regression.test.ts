@@ -95,7 +95,7 @@ test("a filtered view: a copy asked for after the save without the task drops th
   assert.equal(s.asked(), 1, "no more asks once it's gone");
 });
 
-test("the asks run out: after the last ask with no copy, the row goes", () => {
+test("the asks run out: it stops asking but keeps a saved row until a server copy decides", () => {
   const s = start();
   addPendingCreate(SCOPE, "Lost", undefined, []).settle({ savedId: "t1" });
   mock.timers.tick(PENDING_FIRST_ASK_MS);
@@ -104,7 +104,28 @@ test("the asks run out: after the last ask with no copy, the row goes", () => {
     mock.timers.tick(PENDING_ASK_RETRY_MS);
   }
   assert.equal(s.asked(), PENDING_MAX_ASKS);
+  // Review fix: this used to drop the row here (about 13.5 s after the save), with no copy deciding.
+  assert.equal(inScope().length, 1, "still on screen after the last ask");
+  mock.timers.tick(PENDING_MAX_MS * 3);
+  assert.equal(inScope().length, 1, "no timer removes a saved row");
+  assert.equal(s.asked(), PENDING_MAX_ASKS, "no more asks");
+  assert.deepEqual(s.hidden, []);
+  // The next server copy decides: it has the task, so the row gives way to it.
+  notePendingScope(SCOPE, [{ id: "t1", title: "Lost" }], { copy: "late" });
+  mock.timers.tick(0);
   assert.equal(inScope().length, 0);
+  assert.deepEqual(s.hidden, [], "shown, not hidden");
+});
+
+test("the asks run out, then a copy without the task arrives: the view hides it, the row goes", () => {
+  const s = start();
+  addPendingCreate(SCOPE, "Filtered", undefined, []).settle({ savedId: "t1" });
+  mock.timers.tick(PENDING_FIRST_ASK_MS + PENDING_ASK_RETRY_MS * PENDING_MAX_ASKS + 5000);
+  assert.equal(inScope().length, 1);
+  notePendingScope(SCOPE, [], { copy: "late" });
+  mock.timers.tick(0);
+  assert.equal(inScope().length, 0);
+  assert.deepEqual(s.hidden, ["Filtered"]);
 });
 
 test("a scope no longer on screen can't ask: its saved rows go", () => {
@@ -166,7 +187,10 @@ test("pendingCreateFate", () => {
   assert.equal(pendingCreateFate(asked, [], B, 2001), "drop");
   assert.equal(pendingCreateFate(asked, [], A, 2000 + PENDING_ASK_RETRY_MS - 1), "show");
   assert.equal(pendingCreateFate(asked, [], A, 2000 + PENDING_ASK_RETRY_MS), "ask");
-  assert.equal(pendingCreateFate({ ...asked, asks: PENDING_MAX_ASKS }, [], A, 2000 + PENDING_ASK_RETRY_MS), "drop");
+  // Out of asks with no new copy: keeps showing (no timer drops a saved row); a new copy still decides.
+  assert.equal(pendingCreateFate({ ...asked, asks: PENDING_MAX_ASKS }, [], A, 2000 + PENDING_ASK_RETRY_MS), "show");
+  assert.equal(pendingCreateFate({ ...asked, asks: PENDING_MAX_ASKS }, [], A, 2000 + PENDING_MAX_MS * 4), "show");
+  assert.equal(pendingCreateFate({ ...asked, asks: PENDING_MAX_ASKS }, [], B, 2000 + PENDING_MAX_MS * 4), "drop");
 });
 
 // ---- every caller passes its real server copy --------------------------------------------------------

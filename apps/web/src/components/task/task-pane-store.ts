@@ -99,21 +99,60 @@ export function taskSeed(id: string): TaskSeed | undefined {
 
 const limitPrefetch = createLimiter(3);
 
+// Batch 47 review: when the last server copy of each task (a fetch, or a page's server render) landed,
+// as that copy's loadedAt. Unlike the cached entry's loadedAt, a live patch never changes it, so it tells
+// "a fresh copy from the server arrived" apart from "a live message changed the copy" (the pane's pending
+// subtasks wait for the first, pending-creates.ts).
+const fetchedAt = new Map<string, number>();
+const fetchedEvents = emitter();
+
+function noteFetched(id: string, loadedAt: number) {
+  if (fetchedAt.get(id) === loadedAt) return;
+  fetchedAt.set(id, loadedAt);
+  fetchedEvents.emit();
+}
+
+export function taskPaneFetchedAt(id: string): number | undefined {
+  return fetchedAt.get(id);
+}
+
+export function useTaskPaneFetchedAt(id: string): number | undefined {
+  return useSyncExternalStore(
+    fetchedEvents.subscribe,
+    () => fetchedAt.get(id),
+    () => undefined,
+  );
+}
+
 // A page's server render of the open task (cold link, or the refresh after a write).
 export function primeTaskPane(id: string, payload: TaskPanePayload) {
-  storePanePayload(getQueryClient(), id, payload);
+  const client = getQueryClient();
+  storePanePayload(client, id, payload);
+  if (readStamped<TaskDetail | null>(client, queryKeys.task(id))?.loadedAt === payload.loadedAt) noteFetched(id, payload.loadedAt);
 }
 
 function load(id: string, viaQueue: boolean): Promise<void> {
   const client = getQueryClient();
+  // The loadedAt of this fetch's own answer (to tell whether it, or a newer held copy, won).
+  let answeredAt: number | null = null;
+  const run = (fetchPayload: () => Promise<TaskPanePayload>) => {
+    const tracked = () =>
+      fetchPayload().then((payload) => {
+        answeredAt = payload.loadedAt;
+        return payload;
+      });
+    return viaQueue ? limitPrefetch(tracked) : tracked();
+  };
   return client
     .fetchQuery({
-      ...taskPaneQuery(client, id, viaQueue ? limitPrefetch : undefined),
+      ...taskPaneQuery(client, id, run),
       // Opens and refreshes always ask (the freshness rules are checked by the callers).
       staleTime: 0,
     })
     .then(
-      () => undefined,
+      (data) => {
+        if (answeredAt !== null && data?.loadedAt === answeredAt) noteFetched(id, answeredAt);
+      },
       (error: unknown) => {
         if (error instanceof SignedOutError) {
           window.location.assign(error.location);
