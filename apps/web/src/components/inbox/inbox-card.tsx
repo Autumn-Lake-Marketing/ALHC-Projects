@@ -34,6 +34,9 @@ import { isFieldChange, type InboxDensity } from "@alhc/core/inbox";
 import { seedFromTitle } from "@/lib/task-seed";
 import { formatDueDate } from "@/lib/dates";
 import { inboxReviewHref } from "@alhc/core/approver-review";
+import type { MuteScope } from "@alhc/core/notification-mutes";
+import { isApproverAdded } from "@alhc/core/notifications";
+import { InboxMuteMenu } from "@/components/inbox/inbox-mute-menu";
 
 // One notification card in the Inbox (Asana parity, batch 5): unread dot, actor, "Actor verb Task",
 // where it happened, the comment or message (Detailed density), an approver's "Open review" button, the
@@ -134,6 +137,10 @@ export function describeInboxItem(item: InboxItem) {
     const note = dataText(item.data, "note");
     return { ruleName: null, verb, detail: note ?? "The internal approval isn’t affected." };
   }
+  // Dec 3 batch 47 (note 3): made an approver before the task is sent (no round yet).
+  if (isApproverAdded(item)) {
+    return { ruleName, verb: "made you an approver of", detail: "You’ll be asked to decide when it’s sent for approval." };
+  }
   if (item.kind === "approval_requested" && item.data && typeof item.data === "object" && !Array.isArray(item.data) && item.data.resubmitted) {
     verb = "resubmitted for your approval";
   }
@@ -213,6 +220,9 @@ export function InboxCard({
   onRead,
   onArchive,
   onBookmark,
+  onMute,
+  onTurnOffKind,
+  onOpenSettings,
 }: {
   item: InboxItem;
   actor: Profile | undefined;
@@ -228,6 +238,10 @@ export function InboxCard({
   onRead: (read: boolean) => void;
   onArchive: (archived: boolean) => void;
   onBookmark: (bookmarked: boolean) => void;
+  // Dec 3 batch 47 (note 12): the "…" menu (turn off for this task / project / type). Without them, no menu.
+  onMute?: (scope: MuteScope) => void;
+  onTurnOffKind?: () => void;
+  onOpenSettings?: () => void;
 }) {
   const { read, archived, bookmarked } = state;
   const compact = density === "compact";
@@ -412,6 +426,9 @@ export function InboxCard({
           >
             {archived ? <ArchiveRestore className="size-3.5" /> : <Archive className="size-3.5" />}
           </button>
+          {onMute && onTurnOffKind && onOpenSettings ? (
+            <InboxMuteMenu item={item} onMute={onMute} onTurnOffKind={onTurnOffKind} onOpenSettings={onOpenSettings} />
+          ) : null}
         </div>
       </div>
     </li>

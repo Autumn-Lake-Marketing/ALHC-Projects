@@ -5213,6 +5213,57 @@ export type Database = {
         };
         Relationships: [];
       };
+      // Dec 3 batch 47 (S4): switches per kind and channel, and mutes.
+      notification_mutes: {
+        Row: {
+          id: string;
+          profile_id: string;
+          scope: string;
+          task_id: string | null;
+          project_id: string | null;
+          source: string;
+          created_at: string;
+          updated_at: string;
+          deleted_at: string | null;
+        };
+        Insert: {
+          id?: string;
+          profile_id?: string;
+          scope: string;
+          task_id?: string | null;
+          project_id?: string | null;
+          source?: string;
+          created_at?: string;
+          updated_at?: string;
+          deleted_at?: string | null;
+        };
+        Update: {
+          deleted_at?: string | null;
+        };
+        Relationships: [];
+      };
+      notification_preferences: {
+        Row: {
+          profile_id: string;
+          kind: string;
+          channel: string;
+          enabled: boolean;
+          created_at: string;
+          updated_at: string;
+        };
+        Insert: {
+          profile_id?: string;
+          kind: string;
+          channel: string;
+          enabled: boolean;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Update: {
+          enabled?: boolean;
+        };
+        Relationships: [];
+      };
       email_suppressions: {
         Row: {
           id: string;
@@ -6182,6 +6233,38 @@ export type Database = {
       set_notification_setting: {
         Args: { category: string; channel: string; enabled: boolean };
         Returns: undefined;
+      };
+      // Dec 3 batch 47 (S4): mutes and email mute links.
+      create_notification_mute_link: {
+        Args: {
+          target_profile: string;
+          target_task: string | null;
+          target_project: string | null;
+          link_category: string | null;
+          link_channel: string;
+          source_email: string | null;
+        };
+        Returns: string | null;
+      };
+      mute_notifications: {
+        Args: { mute_scope: string; target_task?: string | null; target_project?: string | null; mute_source?: string };
+        Returns: Json;
+      };
+      notification_mute_link_info: {
+        Args: { link_token: string };
+        Returns: Json;
+      };
+      notification_should_send: {
+        Args: { target_profile: string; category: string; target_task: string | null; target_project: string | null; channel: string };
+        Returns: boolean;
+      };
+      unmute_notifications: {
+        Args: { target_mute: string };
+        Returns: undefined;
+      };
+      use_notification_mute_link: {
+        Args: { link_token: string; mute_scope: string };
+        Returns: Json;
       };
       can_post_team_message: {
         Args: { target_team: string };

@@ -6,6 +6,7 @@
 import type { CommentRefs } from "./api/comments/model";
 import type { ApprovalRound, TaskAttachment, TaskMembership } from "./api/task-pane/model";
 import { fieldChips, repeatedSharedFieldIds, type FieldChip, type FieldDef, type FieldType } from "./fields";
+import { isApproverAdded } from "./notifications";
 import { derivedDecision, fileStatus, type FileReviews } from "./review-portal";
 import type { ReviewFile } from "./review-checks";
 import type { Json } from "./supabase/database.types";
@@ -60,10 +61,13 @@ export type InboxApprovalItem = {
   kind: string;
   taskId: string | null;
   approval: { status: string; approverId: string } | null;
+  // Dec 3 batch 47: a "made you an approver" item (data.event = approver_added) has no round yet: it opens the task.
+  data?: Json;
 };
 
 export function inboxReviewHref(item: InboxApprovalItem, memberId: string): string | null {
   if (item.kind !== "approval_requested" || !item.taskId) return null;
+  if (item.data !== undefined && isApproverAdded({ kind: item.kind, data: item.data })) return null;
   if (item.approval && (item.approval.approverId !== memberId || item.approval.status !== "pending")) return null;
   return approverReviewHref(item.taskId);
 }

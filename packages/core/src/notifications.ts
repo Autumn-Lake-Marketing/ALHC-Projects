@@ -1,6 +1,8 @@
-// Notification kinds and their Inbox / Email switches (Real features 2), mirrored from
+// Notification kinds and their Inbox / Email (/ Slack) switches (Real features 2), mirrored from
 // 20261013020000_real_2.sql: notification_settings.kind, notification_category(), and the defaults in
-// notification_wanted(). Browser + server.
+// notification_wanted(). Dec 3 batch 47 added the kind approval_request ("Someone asks you to approve") and the
+// Slack channel, both stored in notification_preferences (20261203040000_dec3_b47_notifications_a.sql).
+// Browser + server.
 
 import type { Json } from "./supabase/database.types";
 
@@ -31,9 +33,14 @@ export const NOTIFICATION_KINDS = [
     description: "A new status update on a project you're a member of.",
   },
   {
+    key: "approval_request",
+    label: "Someone asks you to approve",
+    description: "You’re made an approver of a task, it’s sent to you for approval, or an approval you owe is due.",
+  },
+  {
     key: "approval",
-    label: "Approvals",
-    description: "Someone asks for your approval, or an approval on a task you follow is decided.",
+    label: "Approval decisions",
+    description: "An approval on a task you follow is decided.",
   },
   {
     key: "completed",
@@ -53,38 +60,62 @@ export const NOTIFICATION_KINDS = [
 ] as const;
 
 export type NotificationKind = (typeof NOTIFICATION_KINDS)[number]["key"];
-export type NotificationChannel = "inbox" | "email";
+// Slack is only shown in Settings once a person has linked their Slack account.
+export type NotificationChannel = "inbox" | "email" | "slack";
+export const NOTIFICATION_CHANNELS = ["inbox", "email", "slack"] as const satisfies readonly NotificationChannel[];
 
 export function isNotificationKind(value: unknown): value is NotificationKind {
   return NOTIFICATION_KINDS.some((k) => k.key === value);
 }
 
 export const isNotificationChannel = (value: unknown): value is NotificationChannel =>
-  value === "inbox" || value === "email";
+  value === "inbox" || value === "email" || value === "slack";
 
-// One person's switches: an explicit choice per kind (null = the default).
+export const notificationKindLabel = (kind: NotificationKind): string =>
+  NOTIFICATION_KINDS.find((k) => k.key === kind)?.label ?? kind;
+
+// One person's switches: an explicit choice per kind (null = the default) in the older table, and a switch per
+// kind and channel in notification_preferences (it wins).
 export type NotificationSettingRow = { kind: string; inbox: boolean | null; email: boolean | null };
-export type NotificationSettings = Record<NotificationKind, { inbox: boolean; email: boolean }>;
+export type NotificationPreferenceRow = { kind: string; channel: string; enabled: boolean };
+export type NotificationSettings = Record<NotificationKind, { inbox: boolean; email: boolean; slack: boolean }>;
 
-// The defaults keep what happened before Real features 2: every Inbox kind on; comment emails are
-// profiles.email_comments; mention emails follow that switch until set; every other email off.
+// The older row a kind reads when it has none of its own: requests fall back to the old Approvals choice.
+const legacyKindOf = (kind: NotificationKind): string => (kind === "approval_request" ? "approval" : kind);
+
+// Mirrors notification_wanted(): a notification_preferences row first; then the older row; then the defaults,
+// which keep what happened before Real features 2 — every Inbox kind on; comment emails are
+// profiles.email_comments; mention emails follow that switch until set; every other email off; Slack off.
 export function resolveNotificationSettings(
   rows: readonly NotificationSettingRow[],
   emailComments: boolean,
+  preferences: readonly NotificationPreferenceRow[] = [],
 ): NotificationSettings {
   const byKind = new Map(rows.map((r) => [r.kind, r] as const));
+  const preference = (kind: string, channel: NotificationChannel) =>
+    preferences.find((p) => p.kind === kind && p.channel === channel)?.enabled;
   return Object.fromEntries(
     NOTIFICATION_KINDS.map(({ key }) => {
-      const row = byKind.get(key);
+      const row = byKind.get(legacyKindOf(key));
       const email =
-        key === "comment" ? emailComments : (row?.email ?? (key === "mention" ? emailComments : false));
-      return [key, { inbox: row?.inbox ?? true, email }];
+        key === "comment"
+          ? emailComments
+          : (preference(key, "email") ?? row?.email ?? (key === "mention" ? emailComments : false));
+      return [
+        key,
+        {
+          inbox: preference(key, "inbox") ?? row?.inbox ?? true,
+          email,
+          slack: preference(key, "slack") ?? false,
+        },
+      ];
     }),
   ) as NotificationSettings;
 }
 
-// The kind an inbox item counts as (notification_category()): approval requests and decisions are
-// "approval"; a rule item with data.field_change is "field_change".
+// The kind an inbox item counts as (notification_category()): approval requests (and reminders, and "made
+// you an approver") are "approval_request", decisions "approval"; a rule item with data.field_change is
+// "field_change".
 export function notificationKindOf(item: { kind: string; data: Json }): NotificationKind {
   switch (item.kind) {
     case "assigned":
@@ -95,6 +126,7 @@ export function notificationKindOf(item: { kind: string; data: Json }): Notifica
     case "status_update":
       return item.kind;
     case "approval_requested":
+      return "approval_request";
     case "approval_decided":
       return "approval";
     default: {
@@ -103,4 +135,12 @@ export function notificationKindOf(item: { kind: string; data: Json }): Notifica
       return fieldChange ? "field_change" : "rule";
     }
   }
+}
+
+// Dec 3 batch 47 (note 3): the Inbox item an approver gets when they're made an approver (no round yet).
+export function isApproverAdded(item: { kind: string; data: Json }): boolean {
+  const d = item.data;
+  return (
+    item.kind === "approval_requested" && !!d && typeof d === "object" && !Array.isArray(d) && d.event === "approver_added"
+  );
 }

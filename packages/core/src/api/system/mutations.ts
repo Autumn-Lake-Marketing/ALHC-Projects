@@ -237,3 +237,32 @@ export async function claimReviewNudges(ctx: ApiContext, max: number): Promise<D
 export async function finishReviewNudge(ctx: ApiContext, reviewId: string, sent: boolean): Promise<void> {
   await ctx.db.rpc("finish_review_nudge", { target_review: reviewId, sent });
 }
+
+// ---------------------------------------------------------------------------------------------
+// Dec 3 batch 47 (S4): mute links in notification and comment emails (and Slack later)
+// ---------------------------------------------------------------------------------------------
+
+// A one-person, 7-day link token for "Mute this task / project" (create_notification_mute_link, service role).
+// Null when there's nothing to mute or the call failed: the email then only links to Notification settings.
+export async function createNotificationMuteLink(
+  ctx: ApiContext,
+  input: {
+    profileId: string;
+    taskId: string | null;
+    projectId: string | null;
+    category: string | null;
+    channel: "email" | "slack";
+    sourceEmail: string | null;
+  },
+): Promise<string | null> {
+  if (!input.taskId && !input.projectId) return null;
+  const { data, error } = await ctx.db.rpc("create_notification_mute_link", {
+    target_profile: input.profileId,
+    target_task: input.taskId,
+    target_project: input.projectId,
+    link_category: input.category,
+    link_channel: input.channel,
+    source_email: input.sourceEmail,
+  });
+  return error || typeof data !== "string" ? null : data;
+}

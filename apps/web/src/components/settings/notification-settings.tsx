@@ -4,6 +4,8 @@ import Link from "next/link";
 import { useState } from "react";
 import { useServerAction } from "@/components/toast";
 import { setEmailComments, setNotificationSetting } from "@/lib/actions/me";
+import { unmuteNotifications } from "@/lib/actions/notifications";
+import { muteLabel, type NotificationMute } from "@alhc/core/notification-mutes";
 import {
   NOTIFICATION_KINDS,
   type NotificationChannel,
@@ -115,19 +117,28 @@ export function InboxNotifications() {
 // Settings → Notifications since Real features 2: an Inbox and an Email switch per kind. The database
 // respects them (Inbox items of a kind turned off aren't stored; emails are queued only when wanted and
 // checked again before they're sent). Optimistic; each switch saves on its own.
+// Dec 3 batch 47: a Slack column once the person has linked their Slack account (slackLinked), and the tasks and
+// projects they turned off (mutes) under the table.
 export function NotificationMatrix({
   email,
   settings,
   onCommentEmailChange,
   sending,
+  slackLinked = false,
+  mutes = null,
 }: {
   email: string;
   settings: NotificationSettings;
   onCommentEmailChange: (enabled: boolean) => void;
   sending: boolean;
+  slackLinked?: boolean;
+  mutes?: NotificationMute[] | null;
 }) {
   const [values, setValues] = useState(settings);
   const [pending, run] = useServerAction();
+  const channels = slackLinked ? (["inbox", "email", "slack"] as const) : (["inbox", "email"] as const);
+  const channelName = (channel: NotificationChannel) =>
+    channel === "inbox" ? "Inbox" : channel === "email" ? "email" : "Slack";
 
   function toggle(kind: NotificationKind, channel: NotificationChannel, next: boolean) {
     const previous = values;
@@ -168,7 +179,9 @@ export function NotificationMatrix({
         </p>
       )}
       <table className="mt-3 w-full border-separate border-spacing-0 overflow-hidden rounded-lg border border-zinc-200 text-sm">
-        <caption className="sr-only">Notifications by kind: Inbox and email</caption>
+        <caption className="sr-only">
+          {slackLinked ? "Notifications by kind: Inbox, email, and Slack" : "Notifications by kind: Inbox and email"}
+        </caption>
         <thead>
           <tr className="bg-zinc-50 text-left text-xs text-zinc-500">
             <th scope="col" className="px-3 py-2 font-medium">
@@ -180,6 +193,11 @@ export function NotificationMatrix({
             <th scope="col" className="w-16 px-2 py-2 text-center font-medium">
               Email
             </th>
+            {slackLinked ? (
+              <th scope="col" className="w-16 px-2 py-2 text-center font-medium">
+                Slack
+              </th>
+            ) : null}
           </tr>
         </thead>
         <tbody>
@@ -191,14 +209,14 @@ export function NotificationMatrix({
                   {kind.description}
                 </span>
               </th>
-              {(["inbox", "email"] as const).map((channel) => (
+              {channels.map((channel) => (
                 <td key={channel} className="px-2 py-2.5 text-center">
                   <input
                     type="checkbox"
                     className="size-4 accent-accent-600"
                     checked={values[kind.key][channel]}
                     disabled={pending}
-                    aria-label={`${kind.label}: ${channel === "inbox" ? "Inbox" : "email"}`}
+                    aria-label={`${kind.label}: ${channelName(channel)}`}
                     onChange={(event) => toggle(kind.key, channel, event.target.checked)}
                   />
                 </td>
@@ -211,11 +229,63 @@ export function NotificationMatrix({
         An email isn’t sent when you’ve already read the notification in your Inbox, and turning an email off also
         stops ones already queued. Emails from automations and forms, such as due date reminders or updates to a request
         you submitted, are set up by each project’s Owner and aren’t affected by these switches. To stop hearing
-        about one task, unfollow it (Unfollow, at the bottom of its pane).{" "}
+        about one task or project, use “…” on one of its notifications in your Inbox and turn it off.{" "}
         <Link href="/inbox" className="text-accent-700 hover:underline">
           Open Inbox
         </Link>
       </p>
+      {mutes ? <NotificationMutesList mutes={mutes} /> : null}
+    </section>
+  );
+}
+
+// Dec 3 batch 47 (note 12): what the person turned off, each with Turn back on (optimistic; put back on failure).
+export function NotificationMutesList({ mutes }: { mutes: NotificationMute[] }) {
+  const [list, setList] = useState(mutes);
+  const [pending, run] = useServerAction();
+
+  function remove(mute: NotificationMute) {
+    const previous = list;
+    setList(list.filter((m) => m.id !== mute.id));
+    void run(async () => {
+      const result = await unmuteNotifications(mute.id);
+      if (result.error) setList(previous);
+      return result;
+    });
+  }
+
+  return (
+    <section aria-labelledby="notification-mutes-heading" className="mt-5" data-notification-mutes="">
+      <h4 id="notification-mutes-heading" className="text-sm font-semibold text-zinc-900">
+        Turned off for
+      </h4>
+      {list.length === 0 ? (
+        <p className="mt-1 text-sm text-zinc-500">
+          Nothing is turned off. Use “…” on a notification in your Inbox to turn off a task or a project.
+        </p>
+      ) : (
+        <>
+          <p className="mt-1 text-sm text-zinc-600">
+            You get no notifications about these, on any channel. A task turned off includes its subtasks.
+          </p>
+          <ul className="mt-2 divide-y divide-zinc-100 rounded-lg border border-zinc-200">
+            {list.map((mute) => (
+              <li key={mute.id} className="flex items-center gap-3 px-3 py-2 text-sm">
+                <span className="min-w-0 flex-1 truncate text-zinc-800">{muteLabel(mute)}</span>
+                <button
+                  type="button"
+                  className="btn-ghost shrink-0"
+                  disabled={pending}
+                  onClick={() => remove(mute)}
+                  aria-label={`Turn notifications back on for ${muteLabel(mute)}`}
+                >
+                  Turn back on
+                </button>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
     </section>
   );
 }
