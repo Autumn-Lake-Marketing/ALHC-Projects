@@ -275,6 +275,112 @@ begin
   assert (select after_approval from public.approval_rounds where task_id = free and round_number = 1) = 'notify', 'their outcome';
 end $$;
 
+-- 3. Review fix F1: a preset section must be one the setter edits. Q (Q Done) is owned by Oz; Cr starts as a
+--    Viewer of Q. "multi" is an approval task of P (created by Cr) that Oz also adds to Q.
+select set_config('request.jwt.claim.sub', 'b4700001-0000-4000-8000-000000000001', false) is not null as ok \gset
+do $$
+declare
+  q uuid;
+  qdone uuid;
+begin
+  insert into public.projects (workspace_id, name) values ('00000000-0000-4000-8000-000000000001', 'B47 S1 Q') returning id into q;
+  insert into public.sections (project_id, name) values (q, 'Q Done') returning id into qdone;
+  perform public.add_project_member(q, 'b47a-creator@example.com', 'viewer');
+  insert into b47a_ids values ('q', q), ('qdone', qdone);
+end $$;
+
+select set_config('request.jwt.claim.sub', 'b4700001-0000-4000-8000-000000000002', false) is not null as ok \gset
+do $$
+declare
+  t uuid;
+  parent uuid;
+  sub uuid;
+begin
+  t := public.create_task((select id from b47a_ids where name = 'p'), (select id from b47a_ids where name = 's'), 'B47 multi');
+  update public.tasks set kind = 'approval', assignee_id = 'b4700001-0000-4000-8000-000000000004' where id = t;
+  perform public.set_task_approvers(t, array['b4700001-0000-4000-8000-000000000003']::uuid[], 'any', null);
+  insert into b47a_ids values ('multi', t);
+  -- Review fix F2: an approval subtask (subtasks have no sections of their own).
+  parent := public.create_task((select id from b47a_ids where name = 'p'), (select id from b47a_ids where name = 's'), 'B47 parent');
+  sub := public.create_subtask(parent, 'B47 sub', null);
+  update public.tasks set kind = 'approval', assignee_id = 'b4700001-0000-4000-8000-000000000004' where id = sub;
+  perform public.set_task_approvers(sub, array['b4700001-0000-4000-8000-000000000003']::uuid[], 'any', null);
+  insert into b47a_ids values ('sub', sub);
+end $$;
+
+select set_config('request.jwt.claim.sub', 'b4700001-0000-4000-8000-000000000001', false) is not null as ok \gset
+do $$
+begin
+  insert into public.task_projects (task_id, project_id, section_id)
+  values ((select id from b47a_ids where name = 'multi'), (select id from b47a_ids where name = 'q'), null);
+end $$;
+
+select set_config('request.jwt.claim.sub', 'b4700001-0000-4000-8000-000000000002', false) is not null as ok \gset
+do $$
+declare
+  multi uuid := (select id from b47a_ids where name = 'multi');
+begin
+  assert public.has_task_role(multi, 'editor'), 'Cr edits the task (through P)';
+  begin
+    perform public.set_approval_followup(multi, 'move_section', (select id from b47a_ids where name = 'qdone'), true);
+    raise exception 'a Viewer of Q can''t preset a move into Q';
+  exception when insufficient_privilege then null;
+  end;
+  assert not exists (select 1 from public.task_approval_settings where task_id = multi and after_approval is not null),
+    'nothing was saved';
+end $$;
+
+-- Oz makes Cr an Editor of Q; Cr presets "move to Q Done"; then Oz lowers Cr to Viewer of Q again.
+select set_config('request.jwt.claim.sub', 'b4700001-0000-4000-8000-000000000001', false) is not null as ok \gset
+do $$
+begin
+  perform public.update_project_member_role((select id from b47a_ids where name = 'q'), 'b4700001-0000-4000-8000-000000000002', 'editor');
+end $$;
+select set_config('request.jwt.claim.sub', 'b4700001-0000-4000-8000-000000000002', false) is not null as ok \gset
+do $$
+begin
+  perform public.set_approval_followup((select id from b47a_ids where name = 'multi'), 'move_section',
+    (select id from b47a_ids where name = 'qdone'), true);
+  -- The subtask's preset: a section of its parent's project P (accepted as before).
+  perform public.set_approval_followup((select id from b47a_ids where name = 'sub'), 'move_section',
+    (select id from b47a_ids where name = 'done'), true);
+end $$;
+select set_config('request.jwt.claim.sub', 'b4700001-0000-4000-8000-000000000001', false) is not null as ok \gset
+do $$
+begin
+  perform public.update_project_member_role((select id from b47a_ids where name = 'q'), 'b4700001-0000-4000-8000-000000000002', 'viewer');
+end $$;
+
+-- The assignee (a Commenter of P, not in Q): the preset's chooser no longer edits Q, so the preset doesn't
+-- vouch for the move any more (sending it needs Editor of Q) and doesn't lock the outcome either.
+select set_config('request.jwt.claim.sub', 'b4700001-0000-4000-8000-000000000004', false) is not null as ok \gset
+do $$
+declare
+  multi uuid := (select id from b47a_ids where name = 'multi');
+  sub uuid := (select id from b47a_ids where name = 'sub');
+begin
+  assert not public.approval_followup_changeable(multi), 'the assignee may not change the preset';
+  begin
+    perform public.send_for_approval(multi, 'v1', '{}', true, 'move_section', (select id from b47a_ids where name = 'qdone'));
+    raise exception 'a move into Q nobody involved edits is refused';
+  exception when insufficient_privilege then null;
+  end;
+  perform public.send_for_approval(multi, 'v1', '{}', false, 'complete', null);
+  assert (select after_approval from public.approval_rounds where task_id = multi and round_number = 1) = 'complete',
+    'a preset that can''t be carried out leaves the outcome to the sender';
+
+  -- F2: the subtask can't be moved to a section, so its preset doesn't lock it: the assignee still sends.
+  assert not public.approval_followup_changeable(sub), 'the assignee may not change the subtask''s preset';
+  begin
+    perform public.send_for_approval(sub, 'v1', '{}', true, 'move_section', (select id from b47a_ids where name = 'done'));
+    raise exception 'a subtask has no section to move into';
+  exception when check_violation then null;
+  end;
+  perform public.send_for_approval(sub, 'v1', '{}', true, 'notify', null);
+  assert (select after_approval from public.approval_rounds where task_id = sub and round_number = 1) = 'notify',
+    'the approval subtask went out';
+end $$;
+
 reset role;
 
 update public.workspaces set allow_commenter_role = (select allow_commenter_role from b47a_flags)
