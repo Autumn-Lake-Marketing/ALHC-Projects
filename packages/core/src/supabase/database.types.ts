@@ -3083,6 +3083,7 @@ export type Database = {
           my_tasks_checked: string;
           date_prompt_dismissed: string[];
           work_week: number[] | null;
+          time_zone: string | null;
           created_at: string;
           updated_at: string;
         };
@@ -3096,6 +3097,7 @@ export type Database = {
           my_tasks_checked?: string;
           date_prompt_dismissed?: string[];
           work_week?: number[] | null;
+          time_zone?: string | null;
           created_at?: string;
           updated_at?: string;
         };
@@ -3109,6 +3111,7 @@ export type Database = {
           my_tasks_checked?: string;
           date_prompt_dismissed?: string[];
           work_week?: number[] | null;
+          time_zone?: string | null;
           created_at?: string;
           updated_at?: string;
         };
@@ -5646,6 +5649,37 @@ export type Database = {
         Update: { reviewer_email?: string | null; reviewer_name?: string | null; review_order?: string; reviewer_due_on?: string | null };
         Relationships: [];
       };
+      // Dec 3 batch 47 (note 14): task reminders and the once-per-due-value log (no client access).
+      task_reminders: {
+        Row: {
+          id: string;
+          task_id: string;
+          offset_minutes: number;
+          notify_followers: boolean;
+          created_by: string | null;
+          created_at: string;
+          updated_at: string;
+          deleted_at: string | null;
+        };
+        Insert: { task_id: string; offset_minutes: number; notify_followers?: boolean };
+        Update: { notify_followers?: boolean; deleted_at?: string | null };
+        Relationships: [];
+      };
+      task_reminder_deliveries: {
+        Row: {
+          id: string;
+          reminder_id: string;
+          task_id: string;
+          recipient_id: string;
+          due_key: string;
+          fire_at: string;
+          outcome: string;
+          created_at: string;
+        };
+        Insert: never;
+        Update: never;
+        Relationships: [];
+      };
       approval_rounds: {
         Row: {
           id: string;
@@ -6992,6 +7026,19 @@ export type Database = {
       set_my_work_week: {
         Args: { days: number[] | null };
         Returns: number[] | null;
+      };
+      // Dec 3 batch 47 (note 14): reminders, a person's time zone, and the tick (service role).
+      set_my_time_zone: {
+        Args: { zone: string };
+        Returns: string;
+      };
+      set_task_reminders: {
+        Args: { target_task: string; reminders: Json };
+        Returns: Json;
+      };
+      alhc_reminder_tick: {
+        Args: { at?: string };
+        Returns: number;
       };
       place_subtask: {
         Args: { target_task: string; before_task?: string | null; new_parent?: string | null };
