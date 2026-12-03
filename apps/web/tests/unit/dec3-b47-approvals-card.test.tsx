@@ -14,7 +14,7 @@ import { InfoHint, InfoRows } from "@/components/info-hint";
 import { ApprovalTaskBanner } from "@/components/task/task-approval-banner";
 import { TaskReviewSection } from "@/components/task/review-blocks";
 import { ApprovalSetupDialog } from "@/components/task/approval-setup-dialog";
-import { SendForApprovalDialog, presetSectionUnusable } from "@/components/task/send-for-approval-dialog";
+import { SendForApprovalDialog, presetNotSendable, presetSectionUnusable } from "@/components/task/send-for-approval-dialog";
 import { ApprovalStatusBadge } from "@/components/project/task-meta";
 import { approvalTrack } from "@alhc/core/approval-track";
 import { FOLLOW_UP_LOCKED_NOTE } from "@alhc/core/approval-summary";
@@ -291,4 +291,33 @@ test("review F2: a move-to-section preset that can't be used doesn't lock the ou
   );
   assert.match(gone, /isn’t in this task’s projects anymore\./);
   assert.match(gone, /data-when-approved-change=""/);
+});
+
+test("review fix: a preset this viewer can't send opens the choice with Change, and never sends its move", () => {
+  assert.equal(presetNotSendable("move_section", false), true);
+  assert.equal(presetNotSendable("move_section", true), false);
+  assert.equal(presetNotSendable("move_section", undefined), false, "older data keeps the preset");
+  assert.equal(presetNotSendable(null, false), false, "no preset: nothing to send as is");
+
+  // A "move to Done" chosen before batch 47 (nobody recorded) and a Commenter assignee who isn't an Editor there.
+  const legacy = { afterApproval: "move_section" as const, sectionId: "s2", reminders: true, setBy: null, canChange: false, usable: false };
+  const html = render(
+    <SendForApprovalDialog task={task({ editableProjectIds: [], approval: info({ followUp: legacy }) })} profiles={people} onClose={() => {}} />,
+    "commenter",
+  );
+  assert.match(html, /data-when-approved=""/, "the outcome choice is open");
+  assert.doesNotMatch(html, /data-when-approved-readonly|data-when-approved-locked/, "not shown as a locked preset");
+  assert.match(html, /data-when-approved-unusable=""/);
+  assert.match(html, /The setup chose “move to Done”, but you can’t send that\./);
+
+  // The same preset, usable: still locked for a Commenter (no Change).
+  const usable = render(
+    <SendForApprovalDialog task={task({ approval: info({ followUp: { ...legacy, usable: true } }) })} profiles={people} onClose={() => {}} />,
+    "commenter",
+  );
+  assert.match(usable, /data-when-approved-locked=""/);
+  assert.doesNotMatch(usable, /data-when-approved-unusable/);
+
+  const src = readFileSync("src/components/task/send-for-approval-dialog.tsx", "utf8");
+  assert.match(src, /if \(usePreset && presetUnsendable\) \{\s*setChanging\(true\);\s*return;/, "a guard before sending");
 });

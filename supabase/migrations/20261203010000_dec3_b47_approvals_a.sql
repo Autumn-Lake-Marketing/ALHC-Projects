@@ -90,6 +90,53 @@ revoke all on function public.approval_followup_changeable(uuid) from public, an
 grant execute on function public.approval_followup_changeable(uuid) to authenticated;
 select public.alhc_revoke_anon_execute(array['approval_followup_changeable(uuid)']);
 
+-- 2b. Can the caller send the preset as is? ----------------------------------------------------------------
+-- Review fix: the same rule as send_for_approval's preset_usable (below), for Ready for approval. A "move to a
+-- section" preset can be sent only while the section is in one of the task's own projects (a subtask has
+-- none) and whoever chose it, or the caller, is an Editor there. When it can't, the preset doesn't lock the
+-- outcome and the dialog lets the sender pick another. Definer only because whoever chose the preset's role
+-- is read with profile_project_role (internal); it answers about the caller and a task they can read, and
+-- returns a yes / no only.
+
+create or replace function public.approval_followup_usable(target_task uuid)
+returns boolean
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+declare
+  settings public.task_approval_settings;
+  preset_project uuid;
+begin
+  if not public.has_task_role(target_task, 'viewer') then
+    return false;
+  end if;
+  select * into settings from public.task_approval_settings where task_id = target_task;
+  if settings.after_approval is distinct from 'move_section' then
+    return true;
+  end if;
+  select s.project_id into preset_project from public.sections s
+  join public.task_projects tp on tp.project_id = s.project_id and tp.task_id = target_task and tp.deleted_at is null
+  where s.id = settings.after_section_id and s.deleted_at is null
+  limit 1;
+  return preset_project is not null and (
+    (settings.followup_set_by is not null
+      and public.project_role_rank(public.profile_project_role(settings.followup_set_by, preset_project))
+        >= public.project_role_rank('editor'))
+    or public.has_project_role(preset_project, 'editor')
+  );
+end;
+$$;
+
+comment on function public.approval_followup_usable(uuid) is
+  'Dec 3 batch 47 review fix: whether the caller can send the approval task''s preset outcome as is (mirrors '
+  'send_for_approval''s preset_usable). False for a task the caller can''t read.';
+
+revoke all on function public.approval_followup_usable(uuid) from public, anon;
+grant execute on function public.approval_followup_usable(uuid) to authenticated;
+select public.alhc_revoke_anon_execute(array['approval_followup_usable(uuid)']);
+
 -- 3. send_for_approval: the preset outcome (note 4) and no "mark it received" step (note 11) -----------------
 
 select public.alhc_patch_function(

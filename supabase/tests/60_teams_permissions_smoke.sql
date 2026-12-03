@@ -615,6 +615,8 @@ begin
   -- Nov 24 batch 45 added record_review_email (how a review check's email went: its sender or whoever may
   -- send it) and review_check_copy_link (a separate copyable link for an open round: Editors and whoever may
   -- send it).
+  -- Dec 3 batch 47 (S1 review fix) added approval_followup_usable (whether the caller can send an approval task's
+  -- preset outcome as is: a yes / no about a task they can read).
   -- Dec 3 batch 47 (S2) added submit_approval_review (the team approver's one decision: pins + decide_approval).
   -- Dec 3 batch 47 (S4) added notification_mute_link_info and use_notification_mute_link (an email's "Mute this
   -- task / project" link: only its own person, signed in, sees its names or uses it).
@@ -623,7 +625,9 @@ begin
   -- Dec 3 batch 47 (slack channels) added project_slack_channel (a project's Slack channel: names and ids,
   -- Viewers+), set_project_slack_channel and clear_project_slack_channel (the project's Owners).
   assert exposed =
-    'acknowledge_approval,add_library_field,add_portfolio_member,add_portfolio_project,add_project_member,add_task_dependency,add_workspace_admin,ai_pilot_ensure_workspace,apply_task_numbering,assign_request_number,'
+    'acknowledge_approval,add_library_field,add_portfolio_member,add_portfolio_project,add_project_member,add_task_dependency,add_workspace_admin,ai_pilot_ensure_workspace,apply_task_numbering,'
+    'approval_followup_usable,'
+    'assign_request_number,'
     'browse_project_people,browse_projects,can_manage_project_template,can_view_team,cancel_approval,cancel_integration_delivery,cancel_review_check,clear_email_suppression,'
     'clear_project_slack_channel,'
     'complete_approval_as_approver,'

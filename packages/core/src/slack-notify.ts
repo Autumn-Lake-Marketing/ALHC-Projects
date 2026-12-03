@@ -237,17 +237,31 @@ export function slackShortcutAction(payload: unknown): SlackShortcutAction {
   };
 }
 
-// Slack's markup to plain text: <@U…> → @someone, <url|label> → label, <url> → url, entities decoded.
-export function slackPlainText(text: string): string {
+// Slack's link markup to text: <#C…|general> → #general, <!here> → @here, <url|label> → label, <url> → url.
+// User mentions (<@U…>) are left as they are; entities stay encoded.
+function slackLinksToText(text: string): string {
   return text
-    .replace(/<@[UW][A-Z0-9]+(?:\|([^>]*))?>/g, (_, name?: string) => (name ? `@${name}` : "@someone"))
     .replace(/<#[CG][A-Z0-9]+(?:\|([^>]*))?>/g, (_, name?: string) => (name ? `#${name}` : "#channel"))
     .replace(/<!(here|channel|everyone)[^>]*>/g, "@$1")
     .replace(/<((?:https?|mailto):[^|>]+)\|([^>]+)>/g, "$2")
-    .replace(/<((?:https?|mailto):[^>]+)>/g, "$1")
+    .replace(/<((?:https?|mailto):[^>]+)>/g, "$1");
+}
+
+// Slack's markup to plain text: <@U…> → @someone, <url|label> → label, <url> → url, entities decoded.
+export function slackPlainText(text: string): string {
+  return slackLinksToText(
+    text.replace(/<@[UW][A-Z0-9]+(?:\|([^>]*))?>/g, (_, name?: string) => (name ? `@${name}` : "@someone")),
+  )
     .replace(/&lt;/g, "<")
     .replace(/&gt;/g, ">")
     .replace(/&amp;/g, "&");
+}
+
+// A reply typed in a task's Slack thread, before record_slack_thread_reply: the same link conversion as the
+// shortcut, but <@U…> stays for the database to turn into the linked person's @handle, and entities stay
+// encoded because the database decodes them once after matching mentions.
+export function slackReplyText(text: string): string {
+  return slackLinksToText(text);
 }
 
 // The task's name: the message's first non-empty line (≤ 200), else "Task from Slack".

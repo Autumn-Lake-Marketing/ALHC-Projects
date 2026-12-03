@@ -29,7 +29,7 @@ import type { TitleAsset } from "@alhc/core/title-assets";
 import { TaskLink } from "@/components/task/task-link";
 import { seedFromSubtask } from "@/lib/task-seed";
 import { usePendingCreates, withPendingCreate } from "@/lib/pending-creates";
-import { refreshTaskPane } from "./task-pane-store";
+import { refreshTaskPane, useTaskPaneFetchedAt } from "./task-pane-store";
 import { useSubtaskPrefs } from "./subtask-prefs";
 import { SUBTASK_SORTS, SUBTASK_SORT_LABELS, isOrganized, organizeSummary, organizeSubtasks, type SubtaskPrefs } from "@alhc/core/subtask-view";
 
@@ -97,9 +97,12 @@ export function TaskSubtasks({
   // when the saved one replaces it (pending-creates.ts).
   const pendingScope = `subtasks:${task.id}`;
   // Batch 47 (note 7): a saved one stays until a fetched copy of the task has it; the pane refetches its
-  // own task when no copy came (a page refresh wouldn't reach it).
+  // own task when no copy came (a page refresh wouldn't reach it). The server copy is when the last fetch
+  // (or server render) landed: a live patch changes task.subtasks but isn't the server deciding, so it can
+  // resolve a pending row (the saved id shows) but never drop one.
+  const paneFetchedAt = useTaskPaneFetchedAt(task.id);
   const pendingAdds = usePendingCreates(pendingScope, task.subtasks, {
-    serverCopy: task.subtasks,
+    serverCopy: paneFetchedAt ?? 0,
     ask: () => refreshTaskPane(task.id),
   });
   // Oct 27 notes (batch 5): Filter (Hide completed, Assigned to me) and Sort, remembered per person.

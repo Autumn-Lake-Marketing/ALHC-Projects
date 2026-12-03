@@ -19,7 +19,8 @@ import { requestLiveRefresh } from "@/lib/live";
 // one it had; after a moment it asks the scope for a fresh copy (a page refresh, or the pane's refetch),
 // and again if no copy arrives (that refresh was discarded too), up to PENDING_MAX_ASKS times. A copy
 // rendered after an ask that still doesn't have it means the view hides it (a filter, a later page):
-// the row goes and the scope may say why.
+// the row goes and the scope may say why. When the asks run out with no new copy, it stops asking but
+// keeps the row: no timer removes a saved row, only a server copy (the next render or fetch) decides.
 
 export type PendingCreate = {
   key: string;
@@ -49,7 +50,8 @@ export const PENDING_FIRST_ASK_MS = 1500;
 // No new copy this long after an ask: that refresh was probably discarded too, ask again.
 export const PENDING_ASK_RETRY_MS = 3000;
 export const PENDING_MAX_ASKS = 4;
-// Never left behind: a save that never answers (from the add), or a page that never shows it (from the save).
+// A save that never answers is never left behind (from the add). A saved row has no cap: it waits for a
+// server copy to decide, however long that takes.
 export const PENDING_MAX_MS = 30_000;
 
 export type PendingFate = "show" | "resolved" | "drop" | "ask";
@@ -88,8 +90,8 @@ export function pendingCreateResolved(entry: Pick<PendingCreate, "known" | "save
 //  - resolved: the list has the saved row;
 //  - show: keep drawing it;
 //  - ask: get a fresh server copy (the save's own may have been discarded);
-//  - drop: a copy rendered after an ask doesn't have it (the view hides it), the asks ran out, or it's
-//    been far too long.
+//  - drop: a copy rendered after an ask doesn't have it (the view hides it), or a save that never
+//    answered. Asks that ran out keep the row (show) until a copy arrives.
 export function pendingCreateFate(entry: PendingCreate, items: readonly Item[], copy: unknown, now: number): PendingFate {
   if (pendingCreateResolved(entry, items)) return "resolved";
   const savedAt = entry.savedAt ?? null;
@@ -98,8 +100,7 @@ export function pendingCreateFate(entry: PendingCreate, items: readonly Item[], 
   const asks = entry.asks ?? 0;
   if (askedAt !== null) {
     if (copy !== entry.copyAtAsk) return "drop";
-    if (now - savedAt >= PENDING_MAX_MS) return "drop";
-    if (now - askedAt >= PENDING_ASK_RETRY_MS) return asks < PENDING_MAX_ASKS ? "ask" : "drop";
+    if (asks < PENDING_MAX_ASKS && now - askedAt >= PENDING_ASK_RETRY_MS) return "ask";
     return "show";
   }
   // Not asked yet. A copy that arrived since the save without the row isn't final (it may have been
@@ -114,8 +115,9 @@ function nextDeadline(entry: PendingCreate): number {
   const savedAt = entry.savedAt ?? null;
   if (savedAt === null) return entry.addedAt + PENDING_MAX_MS;
   const askedAt = entry.askedAt ?? null;
-  const step = askedAt === null ? savedAt + PENDING_FIRST_ASK_MS : askedAt + PENDING_ASK_RETRY_MS;
-  return Math.min(step, savedAt + PENDING_MAX_MS);
+  if (askedAt === null) return savedAt + PENDING_FIRST_ASK_MS;
+  // Out of asks: only a new server copy changes anything now (notePendingScope ticks then).
+  return (entry.asks ?? 0) < PENDING_MAX_ASKS ? askedAt + PENDING_ASK_RETRY_MS : Number.POSITIVE_INFINITY;
 }
 
 // The pending rows of a scope the list hasn't caught up with, oldest first. Each saved row resolves at most

@@ -12,6 +12,7 @@ import {
   slackDmVerb,
   slackEventAction,
   slackPlainText,
+  slackReplyText,
   slackShortcutAction,
   slackTaskNotes,
   slackTaskTitle,
@@ -183,6 +184,11 @@ test("the message shortcut: its callback only; Slack's hooks host only", () => {
 
 test("Slack text becomes a task name and notes", () => {
   assert.equal(slackPlainText("Hi <@U1|dana>, see <https://x.example|the doc> &amp; <#C1|design>"), "Hi @dana, see the doc & #design");
+  assert.equal(
+    slackReplyText("Hi <@U1|dana>, see <https://x.example|the doc> &amp; <#C1|design> <mailto:a@b.example>"),
+    "Hi <@U1|dana>, see the doc &amp; #design mailto:a@b.example",
+    "replies keep <@U…> and entities for record_slack_thread_reply",
+  );
   assert.equal(slackTaskTitle("\n  Print the   banner  \nby Friday"), "Print the banner");
   assert.equal(slackTaskTitle(""), "Task from Slack");
   assert.equal(slackTaskTitle("x".repeat(300)).length, 200);
