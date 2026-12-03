@@ -14,7 +14,7 @@ import { InfoHint, InfoRows } from "@/components/info-hint";
 import { ApprovalTaskBanner } from "@/components/task/task-approval-banner";
 import { TaskReviewSection } from "@/components/task/review-blocks";
 import { ApprovalSetupDialog } from "@/components/task/approval-setup-dialog";
-import { SendForApprovalDialog } from "@/components/task/send-for-approval-dialog";
+import { SendForApprovalDialog, presetSectionUnusable } from "@/components/task/send-for-approval-dialog";
 import { ApprovalStatusBadge } from "@/components/project/task-meta";
 import { approvalTrack } from "@alhc/core/approval-track";
 import { FOLLOW_UP_LOCKED_NOTE } from "@alhc/core/approval-summary";
@@ -262,4 +262,33 @@ test("note 11: after changes the next step is upload and send again; no Paused a
   assert.doesNotMatch(renderToStaticMarkup(<ApprovalStatusBadge status="rejected" paused />), /Paused/);
   const actions = readFileSync("src/lib/actions/approvals.ts", "utf8");
   assert.doesNotMatch(actions, /acknowledgeApproval/, "nothing in the app marks feedback received any more");
+});
+
+test("review F2: a move-to-section preset that can't be used doesn't lock the outcome (subtasks, removed sections)", () => {
+  assert.equal(presetSectionUnusable("move_section", "Done", false), false);
+  assert.equal(presetSectionUnusable("move_section", null, false), true, "the section is gone");
+  assert.equal(presetSectionUnusable("move_section", "Done", true), true, "a subtask has no section of its own");
+  assert.equal(presetSectionUnusable("complete", null, true), false);
+  assert.equal(presetSectionUnusable(null, null, false), false);
+
+  const locked = { afterApproval: "move_section" as const, sectionId: "s2", reminders: true, canChange: false };
+  // A subtask's pane shows its parent's projects, so the section is found; it still can't be moved there.
+  const sub = render(
+    <SendForApprovalDialog task={task({ isSubtask: true, approval: info({ followUp: locked }) })} profiles={people} onClose={() => {}} />,
+    "commenter",
+  );
+  assert.match(sub, /A subtask can’t be moved to a section\./);
+  assert.match(sub, /data-when-approved-change=""/, "Change is offered even to someone the preset would lock");
+  assert.doesNotMatch(sub, /data-when-approved-locked/);
+
+  const gone = render(
+    <SendForApprovalDialog
+      task={task({ approval: info({ followUp: { ...locked, sectionId: "s-removed" } }) })}
+      profiles={people}
+      onClose={() => {}}
+    />,
+    "commenter",
+  );
+  assert.match(gone, /isn’t in this task’s projects anymore\./);
+  assert.match(gone, /data-when-approved-change=""/);
 });
