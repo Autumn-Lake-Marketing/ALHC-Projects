@@ -29,11 +29,13 @@ test("a link is handed out until its expiry minus the mode's margin, never after
   assert.equal(linkStillGood(entry, "thumb", NOW + 10 * 60_000 - LINK_MARGIN_MS.thumb - 1), true);
   assert.equal(linkStillGood(entry, "thumb", NOW + 10 * 60_000 - LINK_MARGIN_MS.thumb), false, "inside the margin: ask again");
   assert.equal(linkStillGood(entry, "preview", NOW + 9.5 * 60_000), false);
-  // media (a PDF reads ranges for a while after opening): five minutes of margin.
-  assert.equal(LINK_MARGIN_MS.media, 5 * 60_000);
-  assert.equal(linkStillGood(entry, "media", NOW + 4 * 60_000), true);
-  assert.equal(linkStillGood(entry, "media", NOW + 5 * 60_000), false);
-  assert.equal(linkStillGood(entry, "media", NOW + 60 * 60_000), false, "long expired");
+  // media (a PDF keeps reading ranges while it's open): twenty minutes of margin.
+  assert.equal(LINK_MARGIN_MS.media, 20 * 60_000);
+  assert.equal(linkStillGood(entry, "media", NOW), false, "ten minutes left is too little for a PDF");
+  const hour = { link: { url: link.url, expiresAt: iso(NOW + 60 * 60_000) }, at: NOW };
+  assert.equal(linkStillGood(hour, "media", NOW + 40 * 60_000 - 1), true);
+  assert.equal(linkStillGood(hour, "media", NOW + 40 * 60_000), false);
+  assert.equal(linkStillGood(hour, "media", NOW + 61 * 60_000), false, "long expired");
 });
 
 test("a 'none' answer is kept a minute; an unreadable expiry or nothing at all is never good", () => {
@@ -124,7 +126,7 @@ test("404 is 'none' (remembered a minute); a failure isn't remembered", async ()
 
   answer = () => json({ error: "boom" }, 500);
   await assert.rejects(getAttachmentLink("f4", "media"));
-  answer = () => json({ url: "https://storage.example/ok", expiresAt: iso(Date.now() + 600_000) });
+  answer = () => json({ url: "https://storage.example/ok", expiresAt: iso(Date.now() + 3_600_000) });
   assert.equal((await getAttachmentLink("f4", "media"))?.url, "https://storage.example/ok");
   assert.equal(calls.length, 3, "the failed answer wasn't kept");
 });
@@ -173,11 +175,12 @@ test("forgetting one link, and clearing every link for another person", async ()
   forgetAttachmentLink("f7", "media");
   assert.equal(peekAttachmentLink("f7", "media"), undefined);
   await getAttachmentLink("f8", "media");
+  assert.ok(peekAttachmentLink("f8", "media"), "kept before the clear");
   // A request in flight when the person changes doesn't land in the new person's cache.
   let release!: () => void;
   answer = () =>
     new Promise<Response>((resolve) => {
-      release = () => resolve(json({ url: "https://storage.example/theirs", expiresAt: iso(Date.now() + 600_000) }));
+      release = () => resolve(json({ url: "https://storage.example/theirs", expiresAt: iso(Date.now() + 3_600_000) }));
     });
   const pending = getAttachmentLink("f9", "media");
   clearAttachmentLinks();

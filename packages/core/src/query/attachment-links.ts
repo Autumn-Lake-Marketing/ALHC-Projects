@@ -19,9 +19,10 @@ import type { SignedFileLink } from "../api/attachments/model";
 // of it (an image itself, else the thumbnail drawn of a PDF's first page).
 export type LinkMode = "media" | "thumb" | "preview";
 
-// How long before `expiresAt` a link stops being handed out: room for clock skew between the server and this
-// device, and for the request that uses it (a PDF reads byte ranges for a while after opening).
-export const LINK_MARGIN_MS: Record<LinkMode, number> = { media: 5 * 60_000, thumb: 60_000, preview: 60_000 };
+// How long before its deadline a link stops being handed out: room for the request that uses it. A PDF keeps
+// reading byte ranges with its link while it stays open (pages scrolled to later), so a media link (an hour
+// long) is handed out only while 20 minutes of it are left; pictures load at once.
+export const LINK_MARGIN_MS: Record<LinkMode, number> = { media: 20 * 60_000, thumb: 60_000, preview: 60_000 };
 // A file with no link (404: no thumbnail yet, or gone) is asked again after this long.
 export const MISSING_TTL_MS = 60_000;
 export const MAX_LINKS = 200;
