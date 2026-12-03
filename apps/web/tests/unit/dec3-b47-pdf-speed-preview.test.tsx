@@ -77,6 +77,7 @@ test("the viewer shows the stored thumbnail while the PDF opens, and 'Loading th
 test("the overlay opens a PDF on its cached signed link with the thumbnail, fetches the neighbours ahead, and never frames it", () => {
   assert.match(overlay, /fastSrc: media\?\.url, thumbSrc: thumb\?\.url/);
   assert.match(overlay, /getAttachmentLink\(/);
+  assert.match(overlay, /useEffect\(\(\) => warmPdfViewer\(\), \[\]\)/, "pdf.js loads beside the link requests, not after them");
   assert.match(overlay, /warmFilePreview\(f\)/, "next / previous files are got ready");
   assert.match(overlay, /requestPreviewThumbnail\(file\.taskId, file\.id\)/);
   assert.doesNotMatch(overlay, /<iframe/);

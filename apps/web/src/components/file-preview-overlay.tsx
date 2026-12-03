@@ -355,6 +355,9 @@ function PreviewBody({ file, kind, onReady }: { file: PreviewFile; kind: ReturnT
 // first-page thumbnail in page 1's place until pdf.js has drawn it. A PDF with no thumbnail yet gets one drawn
 // for next time.
 function PdfPreview({ file, onReady }: { file: PreviewFile; onReady: () => void }) {
+  // pdf.js and its worker start loading now, beside the link requests (a cold open used to wait for the
+  // link before it even began loading pdf.js).
+  useEffect(() => warmPdfViewer(), []);
   const media = useFileLink(file.id, "media");
   const thumb = useFileLink(file.id, "thumb");
   useEffect(() => {
