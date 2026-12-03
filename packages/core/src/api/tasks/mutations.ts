@@ -2,7 +2,15 @@
 // projects, bulk edits, and subtasks). Every function takes the caller's ApiContext first, validates its
 // own input, writes only through ctx.db (RLS and the RPCs decide), and throws ApiError on any refusal; no
 // Next.js here.
-import { parseReminders, remindersProblem, type TaskReminder, type TaskReminderInput } from "../../task-reminders";
+import {
+  applyReminderChange,
+  isReminderChange,
+  parseReminders,
+  remindersProblem,
+  type ReminderChange,
+  type TaskReminder,
+  type TaskReminderInput,
+} from "../../task-reminders";
 import { ORDER_STEP } from "../core/constants";
 import type { ApiContext } from "../core/context";
 import { check, checkUpdated, nowIso } from "../core/db";
@@ -215,6 +223,19 @@ export async function setTaskReminders(
   if (result.error?.code === "PGRST202") throw invalid("Reminders need this release’s database update");
   check(result, "Only Editors and above can set reminders");
   return parseReminders(result.data);
+}
+
+// One change to a task's reminders, applied to the list as it is now (review F13: never a stale whole list
+// from the browser). Reads with the caller's own access (task_reminders RLS), then set_task_reminders decides.
+export async function changeTaskReminders(ctx: ApiContext, taskId: string, change: ReminderChange): Promise<TaskReminder[]> {
+  if (!isReminderChange(change)) throw invalid("Send one reminder change");
+  const current = await ctx.db
+    .from("task_reminders")
+    .select("id, offset_minutes, notify_followers")
+    .eq("task_id", id(taskId, "task"))
+    .is("deleted_at", null);
+  check(current, "Task not found");
+  return setTaskReminders(ctx, taskId, applyReminderChange(parseReminders(current.data), change));
 }
 
 export async function setTaskCompleted(ctx: ApiContext, taskId: string, completed: boolean): Promise<void> {

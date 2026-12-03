@@ -84,6 +84,35 @@ export function toggleReminder(list: readonly TaskReminderInput[], minutes: numb
   return next.sort((a, b) => a.offsetMinutes - b.offsetMinutes);
 }
 
+// One change to a task's reminders (review F13): the editor sends changes, not whole lists, and the server applies
+// each to the list as it is now, so a reminder added in another tab (or by a save still on its way) is never lost.
+export type ReminderChange =
+  | { kind: "add"; offsetMinutes: number; notifyFollowers: boolean }
+  | { kind: "remove"; offsetMinutes: number }
+  | { kind: "followers"; notifyFollowers: boolean };
+
+export function applyReminderChange(list: readonly TaskReminderInput[], change: ReminderChange): TaskReminderInput[] {
+  const current = list.map((r) => ({ offsetMinutes: r.offsetMinutes, notifyFollowers: r.notifyFollowers }));
+  const next =
+    change.kind === "add"
+      ? current.some((r) => r.offsetMinutes === change.offsetMinutes)
+        ? current
+        : [...current, { offsetMinutes: change.offsetMinutes, notifyFollowers: change.notifyFollowers }]
+      : change.kind === "remove"
+        ? current.filter((r) => r.offsetMinutes !== change.offsetMinutes)
+        : current.map((r) => ({ ...r, notifyFollowers: change.notifyFollowers }));
+  return next.sort((a, b) => a.offsetMinutes - b.offsetMinutes);
+}
+
+export function isReminderChange(value: unknown): value is ReminderChange {
+  if (!value || typeof value !== "object") return false;
+  const v = value as Record<string, unknown>;
+  if (v.kind === "followers") return typeof v.notifyFollowers === "boolean";
+  if (typeof v.offsetMinutes !== "number" || !Number.isInteger(v.offsetMinutes)) return false;
+  if (v.kind === "remove") return true;
+  return v.kind === "add" && typeof v.notifyFollowers === "boolean";
+}
+
 // When a reminder fires (an ISO instant), or null without a due date. Mirrors task_reminder_fire_at().
 export function reminderFireAt(
   due: { dueOn: string | null; dueAt: string | null },

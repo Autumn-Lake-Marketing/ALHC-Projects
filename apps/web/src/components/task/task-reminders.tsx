@@ -4,17 +4,18 @@ import { useOptimistic, useState } from "react";
 import { Bell, ChevronRight, X } from "lucide-react";
 import { SmartPicker } from "@/components/smart-picker";
 import { useServerAction } from "@/components/toast";
-import { setTaskReminders } from "@/lib/actions/tasks";
+import { changeTaskReminders } from "@/lib/actions/tasks";
 import type { TaskDetail } from "@alhc/core/api/task-pane/model";
 import {
   MAX_REMINDERS,
   REMINDER_PRESETS,
+  applyReminderChange,
   REMINDER_UNITS,
   customToMinutes,
   isPresetReminder,
   reminderLabel,
   remindersSummary,
-  toggleReminder,
+  type ReminderChange,
   type ReminderUnit,
   type TaskReminderInput,
 } from "@alhc/core/task-reminders";
@@ -42,7 +43,7 @@ export function TaskReminders({ task, canEdit = true }: { task: TaskDetail; canE
         <ChevronRight className={`size-3.5 shrink-0 text-zinc-400 transition-transform ${open ? "rotate-90" : ""}`} aria-hidden />
       </button>
       {open ? (
-        <RemindersEditor key={JSON.stringify(saved)} task={task} saved={saved} canEdit={canEdit} />
+        <RemindersEditor task={task} saved={saved} canEdit={canEdit} />
       ) : null}
     </div>
   );
@@ -58,7 +59,13 @@ export function RemindersEditor({
   canEdit: boolean;
 }) {
   const [, run] = useServerAction();
-  const [list, setList] = useOptimistic(saved);
+  // Review F13: the list as the server last told us (the task's copy, or a save's answer, whichever is newer),
+  // with this editor's changes still on their way drawn over it. Each change goes to the server on its own and
+  // is applied there to the current list, so a reminder added meanwhile (here or in another tab) is kept.
+  const savedKey = JSON.stringify(saved);
+  const [known, setKnown] = useState({ key: savedKey, list: saved });
+  if (known.key !== savedKey) setKnown({ key: savedKey, list: saved });
+  const [list, addChange] = useOptimistic(known.list, applyReminderChange);
   const [amount, setAmount] = useState("3");
   const [unit, setUnit] = useState<ReminderUnit>("hours");
   const [note, setNote] = useState<string | null>(null);
@@ -66,13 +73,27 @@ export function RemindersEditor({
   const followers = list.some((r) => r.notifyFollowers);
   const disabled = !canEdit || !hasDue;
 
-  function save(next: TaskReminderInput[]) {
+  function save(change: ReminderChange) {
     setNote(null);
     void run(
-      () => setTaskReminders(task.id, next),
-      () => setList(next),
+      async () => {
+        const result = await changeTaskReminders(task.id, change);
+        if (result.reminders) {
+          const list = result.reminders.map((r) => ({ offsetMinutes: r.offsetMinutes, notifyFollowers: r.notifyFollowers }));
+          setKnown((k) => ({ key: k.key, list }));
+        }
+        return result;
+      },
+      () => addChange(change),
     );
   }
+
+  const toggle = (minutes: number) =>
+    save(
+      list.some((r) => r.offsetMinutes === minutes)
+        ? { kind: "remove", offsetMinutes: minutes }
+        : { kind: "add", offsetMinutes: minutes, notifyFollowers: followers },
+    );
 
   function addCustom() {
     const minutes = customToMinutes(Number(amount), unit);
@@ -88,7 +109,7 @@ export function RemindersEditor({
       setNote(`A task can have at most ${MAX_REMINDERS} reminders.`);
       return;
     }
-    save(toggleReminder(list, minutes, followers));
+    toggle(minutes);
   }
 
   const customs = list.filter((r) => !isPresetReminder(r.offsetMinutes));
@@ -115,7 +136,7 @@ export function RemindersEditor({
                     setNote(`A task can have at most ${MAX_REMINDERS} reminders.`);
                     return;
                   }
-                  save(toggleReminder(list, p.minutes, followers));
+                  toggle(p.minutes);
                 }}
               />
               {p.label}
@@ -132,7 +153,7 @@ export function RemindersEditor({
                 className="btn-icon size-6"
                 aria-label={`Remove reminder ${reminderLabel(r.offsetMinutes)}`}
                 data-tooltip="Remove"
-                onClick={() => save(toggleReminder(list, r.offsetMinutes, followers))}
+                onClick={() => toggle(r.offsetMinutes)}
               >
                 <X className="size-3.5" />
               </button>
@@ -178,7 +199,7 @@ export function RemindersEditor({
             className="size-3.5 accent-accent-600"
             checked={followers}
             disabled={!list.length}
-            onChange={(e) => save(list.map((r) => ({ ...r, notifyFollowers: e.target.checked })))}
+            onChange={(e) => save({ kind: "followers", notifyFollowers: e.target.checked })}
           />
           Also remind followers
         </label>
