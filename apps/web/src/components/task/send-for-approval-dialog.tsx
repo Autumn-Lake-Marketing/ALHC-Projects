@@ -59,6 +59,13 @@ export function canSendForApproval(draft: SendForApprovalDraft): boolean {
   return sendForApprovalProblem(draft) === null;
 }
 
+// A "move to a section" preset that can't be sent as is: its section isn't in the task's projects any more,
+// or the task is a subtask (subtasks have no sections of their own). Mirrors send_for_approval's rule that such
+// a preset doesn't lock the outcome.
+export function presetSectionUnusable(planned: string | null, presetSectionName: string | null, isSubtask: boolean): boolean {
+  return planned === "move_section" && (isSubtask || !presetSectionName);
+}
+
 // "Sam", "Sam and Lee", "Sam, Lee, and Kim".
 export function joinNames(names: readonly string[]): string {
   if (names.length <= 1) return names[0] ?? "";
@@ -88,14 +95,16 @@ export function SendForApprovalDialog({
   // the last round's choice.
   const planned = task.approval?.followUp?.afterApproval ?? null;
   const presetSectionId = task.approval?.followUp?.sectionId ?? null;
-  // Note 4: a preset is shown read-only; only people who may change it get "Change".
-  const canChangePreset = task.approval?.followUp?.canChange !== false;
-  const [changing, setChanging] = useState(!planned);
-  const usePreset = Boolean(planned) && !changing;
   const allSections = task.memberships.flatMap((m) => m.sections);
   const presetSectionName = presetSectionId ? (allSections.find((sec) => sec.id === presetSectionId)?.name ?? null) : null;
-  // The setup's section was removed from (or is no longer in) the task's projects: it can't be sent as is.
-  const presetSectionGone = planned === "move_section" && !presetSectionName;
+  // The setup's section was removed from (or is no longer in) the task's projects, or the task is a subtask
+  // (its pane shows the parent's projects; it has no section of its own): it can't be sent as is.
+  const presetSectionGone = presetSectionUnusable(planned, presetSectionName, task.isSubtask);
+  // Note 4: a preset is shown read-only; only people who may change it get "Change". A preset that can't be
+  // carried out doesn't bind anyone (send_for_approval leaves the outcome to the sender then).
+  const canChangePreset = task.approval?.followUp?.canChange !== false || presetSectionGone;
+  const [changing, setChanging] = useState(!planned);
+  const usePreset = Boolean(planned) && !changing;
   const [moreSteps, setMoreSteps] = useState(planned ? planned !== "complete" : (latest?.moreSteps ?? false));
   const [choice, setChoice] = useState<AfterApprovalChoice>(
     (planned ?? latest?.afterApproval) === "move_section" ? "move_section" : "notify",
@@ -352,8 +361,10 @@ export function SendForApprovalDialog({
             </p>
             {presetSectionGone ? (
               <p role="alert" className="mt-1 text-xs text-red-700">
-                The section chosen in the setup isn’t in this task’s projects anymore.{" "}
-                {canChangePreset ? "Change it to send." : "Ask the task’s creator or a project Owner to change it."}
+                {task.isSubtask
+                  ? "A subtask can’t be moved to a section."
+                  : "The section chosen in the setup isn’t in this task’s projects anymore."}{" "}
+                Change it to send.
               </p>
             ) : !canChangePreset ? (
               <p className="mt-0.5 text-xs text-zinc-500" data-when-approved-locked="">

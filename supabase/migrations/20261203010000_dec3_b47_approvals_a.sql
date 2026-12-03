@@ -7,7 +7,10 @@
 --      new), or a project Owner may send a different outcome or change the preset. send_for_approval and
 --      set_approval_followup enforce it (insufficient_privilege). A task without a preset is unchanged:
 --      whoever may send picks the outcome. The preset's own section no longer needs the sender to be an
---      Editor of its project (a Commenter assignee sends with the setup's "move to Done").
+--      Editor of its project (a Commenter assignee sends with the setup's "move to Done") while whoever chose
+--      it is an Editor there (set_approval_followup requires that when the section is picked). A "move to a
+--      section" preset that can't be carried out (the section isn't in the task's own projects, e.g. on a
+--      subtask, or nobody involved edits that project) doesn't lock the outcome.
 --   Note 11. No "Feedback received" / "Rejection received" step: after changes or a rejection the assignee
 --      uploads a new version and sends again. send_for_approval marks the last round's feedback read itself
 --      (rolled back with the send if anything refuses) instead of refusing. acknowledge_approval stays (the
@@ -92,7 +95,7 @@ select public.alhc_revoke_anon_execute(array['approval_followup_changeable(uuid)
 select public.alhc_patch_function(
   'public.send_for_approval(uuid,text,uuid[],boolean,text,uuid)'::regprocedure,
   E'  approvers uuid[];\nbegin',
-  E'  approvers uuid[];\n  preset_locked boolean := false;\nbegin',
+  E'  approvers uuid[];\n  preset_locked boolean := false;\n  preset_project uuid;\n  preset_vouched boolean := false;\n  preset_usable boolean := true;\nbegin',
 
   E'  if found and last_round.status in (''changes_requested'', ''rejected'') and last_round.acknowledged_at is null then\n'
   '    raise exception ''Mark the % as received first'', case when last_round.status = ''rejected'' then ''rejection'' else ''feedback'' end\n'
@@ -110,7 +113,21 @@ select public.alhc_patch_function(
   '  -- Dec 3 batch 47 (note 4): the setup''s outcome is used. Only the task''s creator, whoever chose it, or a\n'
   '  -- project Owner may send a different one.\n'
   '  select * into settings from public.task_approval_settings where task_id = target_task;\n'
-  '  preset_locked := settings.after_approval is not null and not public.approval_followup_changeable(target_task);\n'
+  '  -- A "move to a section" preset binds the sender only while it can be carried out: the section is still in\n'
+  '  -- one of this task''s own projects (a subtask has none) and either the sender or whoever chose the preset\n'
+  '  -- is an Editor there. A preset that can''t be used leaves the outcome to the sender, as before.\n'
+  '  if settings.after_approval = ''move_section'' then\n'
+  '    select s.project_id into preset_project from public.sections s\n'
+  '    join public.task_projects tp on tp.project_id = s.project_id and tp.task_id = target_task and tp.deleted_at is null\n'
+  '    where s.id = settings.after_section_id and s.deleted_at is null\n'
+  '    limit 1;\n'
+  '    preset_vouched := preset_project is not null and settings.followup_set_by is not null\n'
+  '      and public.project_role_rank(public.profile_project_role(settings.followup_set_by, preset_project))\n'
+  '        >= public.project_role_rank(''editor'');\n'
+  '    preset_usable := preset_project is not null and (preset_vouched or public.has_project_role(preset_project, ''editor''));\n'
+  '  end if;\n'
+  '  preset_locked := settings.after_approval is not null and preset_usable\n'
+  '    and not public.approval_followup_changeable(target_task);\n'
   '  if preset_locked and (after is distinct from settings.after_approval\n'
   '      or (after = ''move_section'' and move_section is distinct from settings.after_section_id)) then\n'
   '    raise exception ''Only the task''''s creator, whoever set up the approval, or a project Owner can change what happens when it''''s approved''\n'
@@ -118,8 +135,9 @@ select public.alhc_patch_function(
   '  end if;',
 
   E'    if not public.has_project_role((select s.project_id from public.sections s where s.id = move_section), ''editor'') then',
-  E'    -- Dec 3 batch 47 (note 4): the setup''s own section needs no Editor role from whoever sends.\n'
-  '    if move_section is distinct from settings.after_section_id\n'
+  E'    -- Dec 3 batch 47 (note 4): the setup''s own section needs no Editor role from whoever sends, as long as\n'
+  '    -- whoever chose it is still an Editor of its project.\n'
+  '    if not (preset_vouched and move_section is not distinct from settings.after_section_id)\n'
   '       and not public.has_project_role((select s.project_id from public.sections s where s.id = move_section), ''editor'') then'
 );
 
@@ -139,6 +157,12 @@ select public.alhc_patch_function(
   '  if changed and prev.after_approval is not null and not public.approval_followup_changeable(target_task) then\n'
   '    raise exception ''Only the task''''s creator, whoever set up the approval, or a project Owner can change what happens when it''''s approved''\n'
   '      using errcode = ''insufficient_privilege'';\n'
+  '  end if;\n'
+  '  -- The preset''s section is moved into later without checking whoever sends, so whoever picks it must be an\n'
+  '  -- Editor of its project.\n'
+  '  if changed and coalesce(followup, ''complete'') = ''move_section''\n'
+  '     and not public.has_project_role((select s.project_id from public.sections s where s.id = followup_section), ''editor'') then\n'
+  '    raise exception ''You need Editor access to that project to move the task there'' using errcode = ''insufficient_privilege'';\n'
   '  end if;\n'
   '  insert into public.task_approval_settings as s (task_id, updated_by, after_approval, after_section_id, reminders)',
 
