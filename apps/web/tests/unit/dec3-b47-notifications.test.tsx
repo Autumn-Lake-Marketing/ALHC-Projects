@@ -11,7 +11,7 @@ import { InboxCard, describeInboxItem } from "@/components/inbox/inbox-card";
 import { inboxMenuOptions } from "@/components/inbox/inbox-mute-menu";
 import { NotificationMatrix, NotificationMutesList } from "@/components/settings/notification-settings";
 import { ShellProvider } from "@/components/shell/shell-context";
-import { ToastProvider } from "@/components/toast";
+import { TOAST_REGION_CLASS, ToastProvider } from "@/components/toast";
 import { MuteConfirm, MuteLinkProblem } from "@/app/(app)/notifications/mute/mute-confirm";
 import { approvalNotificationParts, notificationFooterLinks, renderEmail } from "@/lib/email";
 import { layout, type OutboxRow } from "@/lib/email-layout";
@@ -269,4 +269,13 @@ test("note 12 page: confirm (changes nothing until the button), and its problems
   assert.match(render(<MuteLinkProblem status="other_person" email="me@example.com" />), /You’re signed in as me@example.com/);
   const headers = fs.readFileSync(new URL("../../security-headers.ts", import.meta.url), "utf8");
   assert.match(headers, /"\/notifications\/mute"/, "no referrer from the page with the token");
+});
+
+test("screenshot at 390 px: toasts keep 16 px on both sides; card actions never cover the task name", () => {
+  assert.match(TOAST_REGION_CLASS, /\bleft-4\b/);
+  assert.match(TOAST_REGION_CLASS, /(^|\s)right-4(\s|$)/, "a right gutter on phones");
+  assert.ok(!/(^|\s)w-full(\s|$)/.test(TOAST_REGION_CLASS), "no full-width box pushed right by left-4");
+  const src = fs.readFileSync(new URL("../../src/components/inbox/inbox-card.tsx", import.meta.url), "utf8");
+  const actions = /const ACTIONS =\s*"([^"]+)"/.exec(src)?.[1] ?? "";
+  assert.ok(actions.includes("max-sm:relative") && actions.includes("max-sm:opacity-100"), "in the row on a phone, not floating over it");
 });

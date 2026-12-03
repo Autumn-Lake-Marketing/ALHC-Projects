@@ -10,6 +10,7 @@ import { PathnameContext, SearchParamsContext } from "next/dist/shared/lib/hooks
 import { describeInboxItem } from "@/components/inbox/inbox-card";
 import { RemindersEditor } from "@/components/task/task-reminders";
 import { savedZoneKey } from "@/components/shell/time-zone-cookie";
+import { fitPanel } from "@/components/popover";
 import { ShellProvider } from "@/components/shell/shell-context";
 import { ToastProvider } from "@/components/toast";
 import { renderEmail } from "@/lib/email";
@@ -147,4 +148,16 @@ test("review F12: the browser's zone is remembered per person, so a second accou
   const src = fs.readFileSync(new URL("../../src/components/shell/time-zone-cookie.tsx", import.meta.url), "utf8");
   assert.ok(src.includes("useShellMemberId()"));
   assert.ok(!src.includes('"alhc.tz.saved"'), "no per-browser key");
+});
+
+test("screenshot: a popover whose content grows (Reminders opening) moves back into a 900 px window", () => {
+  const anchor = { top: 480, bottom: 512, left: 100, right: 300, width: 200, height: 32 };
+  // Placed below the button at 516; Reminders opened and it is now 520 px tall: its bottom (1036) is off screen.
+  const grown = { top: 516, bottom: 1036, left: 100, right: 404, width: 304, height: 520 };
+  const next = fitPanel({ top: 516, left: 100, placed: true }, grown, anchor, 1280, 900);
+  assert.ok(next, "it is moved");
+  assert.ok((next.top ?? 0) >= 8 && (next.top ?? 0) + 520 <= 892, "it is inside the window");
+  assert.equal(fitPanel({ top: 516, left: 100 }, { ...grown, bottom: 800, height: 284 }, anchor, 1280, 900), null, "fits: unchanged");
+  const src = fs.readFileSync(new URL("../../src/components/popover.tsx", import.meta.url), "utf8");
+  assert.ok(src.includes("new ResizeObserver"), "re-measured when its content changes");
 });
