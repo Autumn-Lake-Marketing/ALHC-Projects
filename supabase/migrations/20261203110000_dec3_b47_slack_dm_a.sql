@@ -613,3 +613,18 @@ grant execute on function public.create_task_from_slack(text, text, text, text, 
 grant execute on function public.record_slack_thread_reply(text, text, text, text, text, text, text) to service_role;
 grant all on public.slack_dm_outbox to service_role;
 grant all on public.slack_inbound_events to service_role;
+
+-- Batch 47 (merge follow-up): the every-minute delivery kick also wakes the app for a due Slack DM, so DMs
+-- go out within a minute like emails (not only after the next action or the daily cron).
+select public.alhc_patch_function(
+  'public.alhc_kick_delivery()'::regprocedure,
+  $old$  if not exists (
+       select 1 from public.email_outbox o$old$,
+  $new$  if not exists (
+       select 1 from public.slack_dm_outbox d
+       where d.send_after <= now() and d.attempts < d.max_attempts
+         and (d.status = 'pending' or (d.status = 'sending' and d.updated_at < now() - interval '10 minutes'))
+     )
+     and not exists (
+       select 1 from public.email_outbox o$new$
+);

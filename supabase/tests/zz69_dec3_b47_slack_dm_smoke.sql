@@ -361,3 +361,11 @@ begin
 end $$;
 
 select 'dec3 batch47 slack dm smoke: all assertions passed' as result;
+
+-- Merge follow-up: the delivery kick looks at due Slack DMs too.
+do $$
+begin
+  assert position('public.slack_dm_outbox' in pg_get_functiondef('public.alhc_kick_delivery()'::regprocedure)) > 0,
+    'the delivery kick wakes the app for a due Slack DM';
+  assert not has_function_privilege('authenticated', 'public.alhc_kick_delivery()', 'execute'), 'kick stays internal';
+end $$;
