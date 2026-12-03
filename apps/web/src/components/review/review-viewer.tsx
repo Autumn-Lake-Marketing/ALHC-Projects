@@ -21,6 +21,9 @@ export type ViewerPin = {
   y: number | null;
   time: number | null;
   body: string;
+  // Dec 3 batch 47: whose pin it is (amber = the outside reviewer, blue = a team approver, dashed blue = the
+  // approver's own pin not sent yet). Without a tone, the review page's own look.
+  tone?: "outside" | "team" | "draft";
 };
 export type PinPlace = { page?: number | null; x?: number | null; y?: number | null; time?: number | null };
 // `label`: the name to show and read out when the stored name isn't a person's (batch 46: a storage hash);
@@ -30,7 +33,12 @@ export type ViewerFile = { id: string; name: string; label?: string; contentType
 const PIN =
   "absolute z-10 flex size-6 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border-2 border-white text-xs font-semibold text-white shadow-md focus-visible:outline-2 focus-visible:outline-accent-500";
 
-function pinClass(active: boolean) {
+function pinClass(active: boolean, tone?: ViewerPin["tone"]) {
+  if (tone === "team") return `${PIN} ${active ? "bg-accent-800 ring-2 ring-accent-300" : "bg-accent-700 hover:bg-accent-800"}`;
+  if (tone === "draft") {
+    return `${PIN} border-dashed ${active ? "bg-accent-700 ring-2 ring-accent-300" : "bg-accent-500 hover:bg-accent-600"}`;
+  }
+  if (tone === "outside") return `${PIN} ${active ? "bg-amber-700 ring-2 ring-amber-300" : "bg-amber-500 hover:bg-amber-600"}`;
   return `${PIN} ${active ? "bg-amber-500 ring-2 ring-amber-300" : "bg-accent-600 hover:bg-accent-700"}`;
 }
 
@@ -98,7 +106,8 @@ function PinMarkers({ pins, activePin, onSelectPin }: Pick<ViewProps, "pins" | "
             data-pin-key={p.key}
             data-active={activePin === p.key ? "" : undefined}
             aria-pressed={onSelectPin ? activePin === p.key : undefined}
-            className={pinClass(activePin === p.key)}
+            data-pin-tone={p.tone}
+            className={pinClass(activePin === p.key, p.tone)}
             style={{ left: `${(p.x ?? 0) * 100}%`, top: `${(p.y ?? 0) * 100}%` }}
           >
             {p.number}
@@ -324,8 +333,9 @@ function VideoView({ file, pins, activePin, onPick, onSelectPin }: ViewProps) {
                     data-pin-key={p.key}
                     data-active={activePin === p.key ? "" : undefined}
                     aria-pressed={onSelectPin ? activePin === p.key : undefined}
+                    data-pin-tone={p.tone}
                     data-tooltip={`${timeLabel(p.time ?? 0)} · ${p.body}`}
-                    className={`${pinClass(activePin === p.key)} top-1/2 size-5 text-2xs`}
+                    className={`${pinClass(activePin === p.key, p.tone)} top-1/2 size-5 text-2xs`}
                     style={{ left: `${Math.min(100, ((p.time ?? 0) / duration) * 100)}%` }}
                   >
                     {p.number}

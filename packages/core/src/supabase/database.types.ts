@@ -120,6 +120,26 @@ export type Database = {
         };
         Relationships: [];
       };
+      approval_round_pins: {
+        Row: {
+          id: string;
+          round_id: string;
+          request_id: string;
+          task_id: string;
+          attachment_id: string;
+          author_id: string;
+          number: number;
+          page: number | null;
+          x: number | null;
+          y: number | null;
+          time_seconds: number | null;
+          body: string;
+          created_at: string;
+        };
+        Insert: never;
+        Update: never;
+        Relationships: [];
+      };
       comment_mentions: {
         Row: {
           comment_id: string;
@@ -6807,6 +6827,10 @@ export type Database = {
       start_import_run: {
         Args: { target_project: string; import_source: string; file_names?: string[] };
         Returns: string;
+      };
+      submit_approval_review: {
+        Args: { target_approval: string; decision: string; decision_note?: string | null; pins?: Json };
+        Returns: undefined;
       };
       submit_form: {
         Args: { target_form: string; submitter_email: string; answers: Json };

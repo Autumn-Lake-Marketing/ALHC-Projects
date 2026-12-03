@@ -360,7 +360,12 @@ function ApprovalPanel({
   // How they decide can settle a pending round ("Any one" after someone approved), so the same rule.
   const canChangeMode = canChangeApprovers;
   const canChangeDue = perms.canEdit;
-  const myRequest = roundOpen
+  // Dec 3 batch 47 (note 6b): whoever sent the round never decides on it (the database refuses too). An
+  // older round can still hold a request for them: they hand it off.
+  const myRequest = roundOpen && latest?.sentBy !== memberId
+    ? (latest?.requests.find((r) => r.approverId === memberId && r.status === "pending") ?? null)
+    : null;
+  const senderRequest = roundOpen && latest?.sentBy === memberId
     ? (latest?.requests.find((r) => r.approverId === memberId && r.status === "pending") ?? null)
     : null;
   const canDecide = Boolean(myRequest) && perms.canComment;
@@ -742,6 +747,21 @@ function ApprovalPanel({
               Open in Review tab
             </button>
           ) : null}
+        </div>
+      ) : null}
+
+      {senderRequest && perms.canComment ? (
+        <div className="mt-2 flex flex-wrap items-center gap-1.5 text-xs text-zinc-500" data-approval-sender-note="">
+          <span className="mr-auto">You sent this for approval, so you can’t decide on it.</span>
+          <HandOffButton
+            candidates={eligible.filter((p) => p.id !== memberId && !settings.approverIds.includes(p.id))}
+            onHandOff={(personId, note) =>
+              run(
+                () => handOffApproval(task.id, personId, note),
+                () => applyInfo({ type: "hand_off", requestId: senderRequest.id, from: memberId, to: personId, note: note || null, at: nowIso() }),
+              )
+            }
+          />
         </div>
       ) : null}
 

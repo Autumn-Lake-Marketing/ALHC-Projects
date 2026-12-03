@@ -20,7 +20,8 @@
 import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from "react";
 import { Check, ChevronDown, ChevronLeft, ChevronRight, CircleDot, Clock, FileText, Lock, MessageSquare, Send, Upload } from "lucide-react";
 import { approvalTrack, type ApprovalTrack, type TrackStep } from "@alhc/core/approval-track";
-import { approverReviewFiles } from "@alhc/core/approver-review";
+import { approverReviewFiles, sentByViewer, viewerOpenRequest } from "@alhc/core/approver-review";
+import type { TeamPin } from "@alhc/core/api/approvals/model";
 import { reviewSendGate } from "@alhc/core/external-review";
 import type { Profile } from "@alhc/core/api/people/model";
 import type { ApprovalRound, TaskDetail } from "@alhc/core/api/task-pane/model";
@@ -35,6 +36,7 @@ import {
   outsideFileChip,
   outsidePinKey,
   pinnedCommentKeys,
+  teamPinKey,
   toggleHighlight,
   reviewFileLabel,
   reviewNextStep,
@@ -54,9 +56,10 @@ import { TalkButton, DictationInterim } from "@/components/dictation-button";
 import { textareaTarget, useDictation } from "@/lib/dictation";
 import { useServerAction } from "@/components/toast";
 import { addComment } from "@/lib/actions/comments";
+import { loadApprovalPins } from "@/lib/actions/approvals";
 import { formatDueDate } from "@/lib/dates";
 import { addPendingComment, dropPendingComment, settlePendingComment } from "./pending-comments-store";
-import { ApproverReview } from "./approver-review";
+import { ApproverReview, draftViewerPins, useApproverDraft } from "./approver-review";
 import { RoleTag } from "./approval-track";
 import { requestApprovalAction } from "./approval-action";
 import { FeedbackSubtaskButton } from "./feedback-subtask";
@@ -127,6 +130,25 @@ export function TaskReviewTab({
   const outsideRounds = useMemo(() => rounds ?? [], [rounds]);
   const loadingOutside = hasOutside && rounds === undefined;
 
+  // Dec 3 batch 47: the team approvers' pins (saved with each decision), reloaded when a request is decided.
+  const [teamPins, setTeamPins] = useState<TeamPin[]>([]);
+  const decidedKey = teamRounds.map((r) => `${r.id}:${r.requests.map((q) => q.status).join(",")}`).join("|");
+  useEffect(() => {
+    if (!teamRounds.length) return;
+    let live = true;
+    loadApprovalPins(task.id)
+      .then((result) => {
+        // A failed reload keeps what's on screen.
+        if (live && result.data) setTeamPins(result.data);
+      })
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- reload when a round or a decision changes
+  }, [task.id, decidedKey, version]);
+
+
   // Batch 47: the round on screen (null = the latest); a history point or a file chip picks another.
   const [roundKey, setRoundKey] = useState<string | null>(focus?.roundKey ?? null);
   const latestKey = latestRoundKey(teamRounds, outsideRounds, task.attachments);
@@ -164,14 +186,15 @@ export function TaskReviewTab({
   const roundFileNames = (round: Pick<ApprovalRound, "attachmentIds">) =>
     round.attachmentIds.flatMap((id) => task.attachments.filter((a) => a.id === id).map((a) => a.fileName));
 
-  // The viewer's open decision on a round with files: reviewed file by file here (on the latest round only).
+  // The viewer's open decision on a round with files: decided here in one panel (Dec 3 batch 47). Whoever sent
+  // the round never decides on it (note 6b); they comment like everyone else. The panel shows only while the
+  // latest round is on screen (a history point can show an older one).
   const perms = taskPermissions(task);
-  const myDecision =
-    latest?.status === "pending" && perms.canComment
-      ? (latest.requests.find((r) => r.approverId === memberId && r.status === "pending") ?? null)
-      : null;
+  const myDecision = perms.canComment ? viewerOpenRequest(latest, memberId) : null;
+  const sentByMe = sentByViewer(latest, memberId);
   const myFiles = myDecision && latest ? approverReviewFiles(latest, task.attachments) : [];
-  // The per-file review shows only while the latest round is on screen (batch 47).
+  const approverDraft = useApproverDraft(myDecision?.id ?? "none", myFiles);
+  const [draftActive, setDraftActive] = useState<string | null>(null);
   const myRequest = olderRound ? null : myDecision;
 
   const teamName = teamStep
@@ -188,14 +211,33 @@ export function TaskReviewTab({
       : "";
 
   const outsideRoundForFile = selected?.outsideRoundId ? outsideRounds.find((r) => r.id === selected.outsideRoundId) : undefined;
-  const pins: ViewerPin[] =
+  const outsidePins: ViewerPin[] =
     selected && outsideRoundForFile
       ? outsideRoundForFile.pins
           .filter((p) => p.assetId === selected.outsideAssetId)
-          .map((p) => ({ key: outsidePinKey(outsideRoundForFile.id, p.number), number: p.number, page: p.page, x: p.x, y: p.y, time: p.time, body: p.body }))
+          .map((p) => ({
+            key: outsidePinKey(outsideRoundForFile.id, p.number),
+            number: p.number,
+            page: p.page,
+            x: p.x,
+            y: p.y,
+            time: p.time,
+            body: p.body,
+            tone: "outside" as const,
+          }))
       : [];
+  // The team approvers' saved pins on the shown file (blue), from rounds this tab shows.
+  const savedTeamPins: ViewerPin[] = selected
+    ? teamPins
+        .filter((p) => p.attachmentId === selected.attachmentId && teamRounds.some((r) => r.id === p.roundId))
+        .map((p) => ({ key: teamPinKey(p.id), number: p.number, page: p.page, x: p.x, y: p.y, time: p.time, body: p.body, tone: "team" as const }))
+    : [];
+  const pins: ViewerPin[] = [...outsidePins, ...savedTeamPins];
+  // The pending approver's own pins on the shown file (dashed blue, not sent yet): click the file to add one.
+  const myFileShown = Boolean(myRequest && selected && myFiles.some((f) => f.id === selected.attachmentId));
+  const draftPins = myFileShown && selected ? draftViewerPins(approverDraft.draft, selected.attachmentId) : [];
   const comments = selected
-    ? feedbackFirst(fileComments(selected, teamRounds, outsideRounds, { nameOf, roundFileNames, comments: task.comments }))
+    ? feedbackFirst(fileComments(selected, teamRounds, outsideRounds, { nameOf, roundFileNames, comments: task.comments, teamPins }))
     : [];
   const pinnedKeys = pinnedCommentKeys(comments, pins.map((p) => p.key));
   // A highlight whose pin isn't on the shown file any more (a newer round loaded) lets go. One that came
@@ -227,7 +269,7 @@ export function TaskReviewTab({
     }
   }, [activeLink, task.id]);
 
-  const hasHighlight = active !== null;
+  const hasHighlight = active !== null || draftActive !== null;
   useEffect(() => {
     if (!hasHighlight) return;
     const onKey = (e: globalThis.KeyboardEvent) => {
@@ -238,6 +280,7 @@ export function TaskReviewTab({
       if (openPopoverCount() > 0) return;
       e.preventDefault();
       setHighlight(null);
+      setDraftActive(null);
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
@@ -280,6 +323,7 @@ export function TaskReviewTab({
         teamDeciders,
         assigneeName,
         fileCount: myFiles.length,
+        sentByMe,
       })
     : null;
 
@@ -352,7 +396,7 @@ export function TaskReviewTab({
             <h3 id={`review-feedback-${task.id}`} className="min-w-0 truncate text-[13px] font-semibold text-zinc-900">
               Feedback{selectedLabel ? <span className="font-normal text-zinc-500"> on {selectedLabel.label}</span> : null}
             </h3>
-            {files.length > 1 && !(myRequest && myFiles.length) ? (
+            {files.length > 1 ? (
               <span className="ml-auto inline-flex shrink-0 items-center gap-0.5 text-xs text-zinc-500" data-review-file-switch="">
                 <button
                   type="button"
@@ -422,26 +466,30 @@ export function TaskReviewTab({
             </div>
           ) : null}
 
-          {/* The viewer's own decision (a pending team approver), file by file. */}
+          {/* The viewer's own decision (a pending team approver): one panel for the whole round. */}
           {myRequest && latest ? (
             <section
               id={decisionId}
               tabIndex={-1}
-              aria-label="Your review of this file"
+              aria-label="Your decision"
               className="mt-3 scroll-mt-4 rounded-[10px] border border-[#c0d1f1] bg-[#f6f8fd] px-3.5 py-3 outline-none focus-visible:ring-2 focus-visible:ring-accent-400"
               data-review-my-decision=""
             >
               <RoleTag role="team" suffix=" · You" />
-              {myFiles.length && selected && myFiles.some((f) => f.id === selected.attachmentId) ? (
+              {myFiles.length && selected && myFileShown ? (
                 <div className="mt-2">
                   <ApproverReview
                     variant="panel"
+                    hideTag
                     taskId={task.id}
                     requestId={myRequest.id}
                     round={latest}
                     attachments={task.attachments}
                     fileId={selected.attachmentId}
                     onSelectFile={select}
+                    assigneeName={assigneeName}
+                    activePin={draftActive}
+                    onSelectPin={setDraftActive}
                   />
                 </div>
               ) : (
@@ -459,7 +507,16 @@ export function TaskReviewTab({
             </section>
           ) : null}
 
-          {selected && perms.canComment ? <FileCommentBox key={selected.attachmentId} task={task} memberId={memberId} file={selected} label={selectedLabel?.label ?? selected.name} /> : null}
+          {/* Teammates' comments on the file. The pending approver uses pins and their message instead; whoever
+              sent the round adds notes as a normal comment (they never give approver feedback on their own work). */}
+          {selected && perms.canComment && !myRequest && !sentByMe ? (
+            <FileCommentBox key={selected.attachmentId} task={task} memberId={memberId} file={selected} label={selectedLabel?.label ?? selected.name} />
+          ) : null}
+          {sentByMe ? (
+            <p className="mt-3 text-[12.5px] text-zinc-500" data-review-sent-by-me="">
+              You sent this round, so you don’t decide on it. Add notes as a normal comment below.
+            </p>
+          ) : null}
         </section>
 
         {/* A smaller preview of the shown file, with the outside reviewer's pins (amber). */}
@@ -468,7 +525,7 @@ export function TaskReviewTab({
             ref={previewRef}
             tabIndex={files.length ? 0 : -1}
             aria-label={selectedLabel ? `${selectedLabel.label}. Use the left and right arrow keys for the other files.` : "No files yet"}
-            className="relative flex min-h-[10rem] justify-center overflow-auto rounded-[10px] border border-zinc-200 bg-zinc-100 p-3 outline-none focus-visible:ring-2 focus-visible:ring-accent-400 @min-[44rem]/review:min-h-[14rem] @min-[44rem]/review:max-h-[24rem] [&_[data-pin-key]]:bg-amber-500 [&_[data-pin-key]:hover]:bg-amber-600 [&_[data-pin-key][data-active]]:scale-125 [&_[data-pin-key][data-active]]:bg-amber-700 [&_[data-pin-key]]:transition-transform [&_img]:max-h-[14rem] @min-[44rem]/review:[&_img]:max-h-[20rem]"
+            className="relative flex min-h-[10rem] justify-center overflow-auto rounded-[10px] border border-zinc-200 bg-zinc-100 p-3 outline-none focus-visible:ring-2 focus-visible:ring-accent-400 @min-[44rem]/review:min-h-[14rem] @min-[44rem]/review:max-h-[24rem] [&_[data-pin-key][data-active]]:scale-125 [&_[data-pin-key]]:transition-transform [&_img]:max-h-[14rem] @min-[44rem]/review:[&_img]:max-h-[20rem]"
             data-review-preview=""
           >
             {selected ? (
@@ -483,9 +540,25 @@ export function TaskReviewTab({
                     src: `/attachments/${selected.attachmentId}?media=1`,
                     downloadHref: `/attachments/${selected.attachmentId}?download`,
                   }}
-                  pins={pins}
-                  activePin={active?.key ?? null}
-                  onSelectPin={(key) => setHighlight((current) => toggleHighlight(current, key, "pin"))}
+                  pins={[...pins, ...draftPins]}
+                  activePin={active?.key ?? draftActive}
+                  onPick={
+                    myFileShown && selected
+                      ? (place) => {
+                          setHighlight(null);
+                          setDraftActive(approverDraft.addPin(selected.attachmentId, place));
+                        }
+                      : undefined
+                  }
+                  onSelectPin={(key) => {
+                    if (draftPins.some((p) => p.key === key)) {
+                      setHighlight(null);
+                      setDraftActive((current) => (current === key ? null : key));
+                    } else {
+                      setDraftActive(null);
+                      setHighlight((current) => toggleHighlight(current, key, "pin"));
+                    }
+                  }}
                 />
               </div>
             ) : loadingOutside ? (

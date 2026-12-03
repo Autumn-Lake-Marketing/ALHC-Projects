@@ -10,7 +10,7 @@ import { TaskLiveRefresh } from "@/components/task/task-live-refresh";
 import { EmptyState, PageHeader } from "@/components/ui";
 import { requireMember } from "@/lib/auth";
 import { getTaskDetail } from "@/lib/data";
-import { reviewTaskDetails } from "@alhc/core/approver-review";
+import { reviewTaskDetails, sentByViewer, viewerOpenRequest } from "@alhc/core/approver-review";
 import { isUuid } from "@alhc/core/ids";
 
 export const metadata: Metadata = { title: "Review for approval" };
@@ -31,8 +31,9 @@ export default async function ApproveTaskPage({ params }: PageProps<"/approve/[t
   const projectId = task.memberships[0]?.projectId ?? null;
   const backHref = projectId ? `/projects/${projectId}?task=${task.id}` : `/my-tasks?task=${task.id}`;
   const latest = task.approval?.rounds[0] ?? null;
-  const myRequest =
-    latest?.status === "pending" ? (latest.requests.find((r) => r.approverId === member.id && r.status === "pending") ?? null) : null;
+  // Dec 3 batch 47 (note 6b): whoever sent the round never decides on it (the database refuses too).
+  const myRequest = viewerOpenRequest(latest, member.id);
+  const sentByMe = sentByViewer(latest, member.id);
   if (!myRequest && task.approvals.some((a) => !a.roundId && a.approverId === member.id && a.status === "pending")) {
     redirect(backHref);
   }
@@ -73,7 +74,14 @@ export default async function ApproveTaskPage({ params }: PageProps<"/approve/[t
           <div className="mx-auto max-w-3xl space-y-4">
             {steps}
             <ReviewTaskDetails details={details} />
-            {steps ? null : (
+            {sentByMe ? (
+              <EmptyState icon={ThumbsUp} title="You sent this for approval" size="page">
+                So you can’t decide on it. Add a comment on the task instead.{" "}
+                <Link href={backHref} className="font-medium text-accent-700 hover:underline" data-approve-sent-by-me="">
+                  Back to the task
+                </Link>
+              </EmptyState>
+            ) : steps ? null : (
               <EmptyState icon={ThumbsUp} title="Nothing to review here" size="page">
                 You aren’t asked to approve this task right now, or the decision was already made.
               </EmptyState>

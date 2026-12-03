@@ -13,6 +13,7 @@ import type { ApprovalRound, TaskApproval, TaskAttachment, TaskComment } from ".
 import type { ReviewPin, TaskReviewRound } from "./review-checks";
 import type { ApprovalTrack, TrackState } from "./approval-track";
 import { parseDecisionNote } from "./approval-feedback";
+import type { TeamPin } from "./api/approvals/model";
 
 export type ReviewTabFile = {
   attachmentId: string;
@@ -174,7 +175,8 @@ export type FileComment = {
   key: string;
   // "comment": a teammate's comment posted from the Review tab's box ("<file name>: …" in the task's comments).
   role: "team" | "outside" | "comment";
-  // Team notes are numbered 1, 2, 3 on this file (oldest first); outside pins keep their own numbers.
+  // Team notes are numbered 1, 2, 3 on this file (oldest first); pins (outside, and the team's since batch 47)
+  // keep their own numbers.
   number: number;
   authorId: string | null;
   authorName: string;
@@ -247,9 +249,15 @@ export function fileComments(
     nameOf: (id: string) => string;
     roundFileNames: (round: Pick<ApprovalRound, "attachmentIds">) => string[];
     comments?: readonly Pick<TaskComment, "id" | "authorId" | "body" | "createdAt" | "deleted">[];
+    // Dec 3 batch 47: the team approvers' pins (approval_round_pins). Each pin on this file is its own row with
+    // its place on the file; the decision note's line for the same approver and file (their pins joined) is
+    // then left out, so nothing shows twice.
+    teamPins?: readonly Pick<TeamPin, "id" | "requestId" | "attachmentId" | "authorId" | "number" | "page" | "x" | "y" | "time" | "body">[];
   },
 ): FileComment[] {
   const team: FileComment[] = [];
+  const pinsOnFile = (options.teamPins ?? []).filter((p) => p.attachmentId === file.attachmentId);
+  const pinnedRequests = new Set(pinsOnFile.map((p) => p.requestId));
   for (const round of [...teamRounds].sort((a, b) => a.number - b.number)) {
     if (!round.attachmentIds.includes(file.attachmentId)) continue;
     const names = options.roundFileNames(round);
@@ -257,6 +265,19 @@ export function fileComments(
       .filter((r): r is TaskApproval => r.status === "approved" || r.status === "changes_requested" || r.status === "rejected")
       .sort((a, b) => (a.decidedAt ?? "").localeCompare(b.decidedAt ?? ""));
     for (const request of decided) {
+      for (const pin of pinsOnFile.filter((p) => p.requestId === request.id).sort((a, b) => a.number - b.number)) {
+        team.push({
+          key: teamPinKey(pin.id),
+          role: "team",
+          number: pin.number,
+          authorId: pin.authorId,
+          authorName: options.nameOf(pin.authorId),
+          round: round.number,
+          text: pin.body,
+          pin: { page: pin.page, x: pin.x, y: pin.y, time: pin.time },
+        });
+      }
+      if (pinnedRequests.has(request.id)) continue;
       const line = request.decisionNote ? parseDecisionNote(request.decisionNote, names).files.find((f) => f.name === file.name) : undefined;
       if (!line || line.approved || !line.text.trim()) continue;
       team.push({
@@ -514,6 +535,9 @@ export type NextStepFacts = {
   assigneeName: string | null;
   // Files in the viewer's open team round (0 = a round with only text).
   fileCount: number;
+  // Dec 3 batch 47 (note 6b): the viewer sent the open team round, so they wait like everyone else (they
+  // never decide on it; their notes go in as comments).
+  sentByMe?: boolean;
 };
 
 function andNames(names: string[]): string {
@@ -612,11 +636,14 @@ export function reviewNextStep(
 
   if (team?.state === "current") {
     const teamText = team.status.replace(/^Waiting on /, "");
+    // Dec 3 batch 47 (note 6b): whoever sent the round waits too, and is told it's theirs.
+    const sent = facts.sentByMe && track.round ? `You sent round ${track.round}. ` : "";
     if (track.order === "parallel" && outsideWaiting) {
-      return { role: "team", tone: "blue", text: `Waiting on ${teamText} and ${outsideFirst} to review.`, action: null };
+      return { role: "team", tone: "blue", text: `${sent}Waiting on ${teamText} and ${outsideFirst} to review.`, action: null };
     }
     const after = outside?.state === "locked" ? ` ${outsideFirst} gets it after that.` : "";
-    return { role: "team", tone: "blue", text: team.status.startsWith("Waiting on ") ? `Waiting on ${teamText} to approve.${after}` : `${team.status}.${after}`, action: null };
+    const waiting = team.status.startsWith("Waiting on ") ? `Waiting on ${teamText} to approve.${after}` : `${team.status}.${after}`;
+    return { role: "team", tone: "blue", text: `${sent}${waiting}`, action: null };
   }
   if (outsideWaiting) {
     return { role: "outside", tone: "amber", text: `Waiting on ${outsideFirst} to review.`, action: null };
@@ -655,6 +682,11 @@ export function reviewNextStep(
 // clicking either finds the other.
 export function outsidePinKey(roundId: string, pinNumber: number): string {
   return `outside:${roundId}:${pinNumber}`;
+}
+
+// Dec 3 batch 47: the same for a team approver's saved pin.
+export function teamPinKey(pinId: string): string {
+  return `teampin:${pinId}`;
 }
 
 // "link" (batch 47): arrived from a file chip elsewhere (a comment, a task name, the history); it may point

@@ -226,7 +226,9 @@ test("pending: an approver sees Approve / Request changes / Reject and Hand off;
   // 161) the row's next step opens the file-by-file review (batch 45: "Review & approve"; in the pane it's the
   // card's Review tab); Reject stays in the row.
   assert.ok(button(approver, "Reject"));
-  assert.ok(!button(approver, "Approve"), "files are approved one by one, not with one button");
+  // Dec 3 batch 47 (note 8): no one-click Approve in the row; Approve is a choice in the one decision panel.
+  const row = approver.slice(0, approver.indexOf('data-approver-review="compact"'));
+  assert.ok(approver.includes('data-approver-review="compact"') && !button(row, "Approve"), "no one-click Approve in the row");
   assert.match(approver, /data-approval-open-review=""/);
   assert.match(approver, />Review &amp; approve<\/button>/);
   const textOnly = banner(

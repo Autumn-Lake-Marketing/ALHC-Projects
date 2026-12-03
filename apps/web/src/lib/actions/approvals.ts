@@ -5,16 +5,19 @@ import type {
   ApprovalDecision,
   ApprovalFollowUpInput,
   ApprovalTaskSetupInput,
+  ApproverPinInput,
   ReviewPlanInput,
+  TeamPin,
   SendForApprovalInput,
   TaskApproversInput,
 } from "@alhc/core/api/approvals/model";
 import * as approvalsApi from "@alhc/core/api/approvals/mutations";
+import * as approvalsQueries from "@alhc/core/api/approvals/queries";
 import type { ActionResult } from "@alhc/core/api/core/result";
 import type { ParallelReviewResult } from "@alhc/core/api/reviews/model";
 import { requestReviewThumbnails } from "@/lib/review-thumbnail-request";
 import { sendParallelReview } from "@/lib/review-send";
-import { run } from "@/lib/server/action";
+import { readAction, run } from "@/lib/server/action";
 
 // ---------------------------------------------------------------------------------------------
 // Approvals (state changes go through RPCs; triggers write stories, inbox items, and fire rules)
@@ -29,6 +32,19 @@ export async function requestApproval(
 
 export async function decideApproval(approvalId: string, decision: ApprovalDecision, note?: string): Promise<ActionResult> {
   return run((ctx) => approvalsApi.decideApproval(ctx, approvalId, decision, note));
+}
+
+// Dec 3 batch 47 (notes 5, 8): the team approver's one decision — pins on the files plus the decision.
+export async function submitApprovalReview(
+  approvalId: string,
+  input: { decision: ApprovalDecision; note?: string | null; pins?: ApproverPinInput[] },
+): Promise<ActionResult> {
+  return run((ctx) => approvalsApi.submitApprovalReview(ctx, approvalId, input));
+}
+
+// The team approvers' saved pins on a task's files (the Review tab; RLS: the task's Viewers+).
+export async function loadApprovalPins(taskId: string): Promise<ActionResult & { data?: TeamPin[] }> {
+  return readAction((ctx) => approvalsQueries.listApprovalRoundPins(ctx, taskId));
 }
 
 export async function cancelApproval(approvalId: string): Promise<ActionResult> {

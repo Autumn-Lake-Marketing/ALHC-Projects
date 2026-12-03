@@ -265,15 +265,16 @@ test("a team approver round still reads blue, and someone who can't act gets no 
   assert.match(html, /File 1 of 2/);
 });
 
-test("the approver's own review sits under the feedback, above the comment box", () => {
+test("the approver's own decision sits under the feedback; no separate file comment box for them", () => {
   const html = render(<TaskReviewTab task={task()} profiles={people} memberId="avi" />);
   const feedback = html.indexOf("Logo crowding the footer.");
   const mine = html.indexOf("data-review-my-decision=");
-  const box = html.indexOf("data-review-comment-box=");
-  assert.ok(feedback > 0 && feedback < mine && mine < box);
+  assert.ok(feedback > 0 && feedback < mine);
+  // Dec 3 batch 47 (note 8): one decision panel; the approver comments through pins and its message.
+  assert.doesNotMatch(html, /data-review-comment-box=/);
   assert.match(html, /data-review-action="review"/);
-  // Its own file navigation is the per-file review's; the header switcher stands down.
-  assert.doesNotMatch(html, /data-review-file-switch=""/);
+  // The header's file switcher moves between the files (the panel has none of its own).
+  assert.match(html, /data-review-file-switch=""/);
 });
 
 test("a rejected team round keeps its Sent date; a failed outside email drops it", () => {
