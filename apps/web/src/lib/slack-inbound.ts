@@ -12,6 +12,7 @@ import {
   SLACK_INBOUND_MAX_BYTES,
   slackEventAction,
   slackInboundReply,
+  slackReplyText,
   slackShortcutAction,
   slackTaskNotes,
   slackTaskTitle,
@@ -93,7 +94,16 @@ export async function handleSlackEvent(raw: string, headers: Headers, deps: Slac
   if (action.kind === "ignore") return json(200, { ok: true });
   if (!deps.writable) return json(503, { ...SLACK_NOT_SET_UP });
   // The write is quick and idempotent on the event id, so a retry (X-Slack-Retry-Num) answers the same.
-  const answer = await deps.recordReply(action);
+  // Links and channels read as text in the comment (<https://x|label> → label); <@U…> stays for the database.
+  const answer = await deps.recordReply({
+    eventId: action.eventId,
+    team: action.team,
+    channel: action.channel,
+    thread: action.thread,
+    ts: action.ts,
+    user: action.user,
+    text: slackReplyText(action.text),
+  });
   if (answer.status === "failed") return json(500, { ok: false, error: "Couldn't save the reply" });
   if (answer.status === "not_linked" || answer.status === "no_access") {
     const settings = `${deps.origin.replace(/\/+$/, "")}/?settings=notifications`;

@@ -123,6 +123,31 @@ test("a thread reply becomes one comment, however often Slack retries", async ()
   assert.equal(said.length, 0, "nothing to tell a linked person");
 });
 
+test("a thread reply's links and channels read as text; <@U…> mentions are left for the database", async () => {
+  const texts: string[] = [];
+  const { deps } = fakeDeps({
+    recordReply: async (input): Promise<SlackInboundAnswer> => {
+      texts.push(input.text);
+      return { status: "posted", comment_id: "c1", task_id: "t1" };
+    },
+  });
+  const raw = JSON.stringify({
+    type: "event_callback",
+    team_id: "T1",
+    event_id: "EvLinks",
+    event: {
+      type: "message",
+      channel: "C0B69CHAN",
+      user: "U1",
+      text: "<@U0B69EDIT> see <https://x.example/a?b=1&amp;c=2|the doc> in <#C123ABC|general>, <https://y.example> &amp; <!here>",
+      ts: "2.000",
+      thread_ts: "1.000",
+    },
+  });
+  assert.equal((await handleSlackEvent(raw, headers(raw), deps)).status, 200);
+  assert.deepEqual(texts, ["<@U0B69EDIT> see the doc in #general, https://y.example &amp; @here"]);
+});
+
 test("an unlinked person's reply isn't added, and only they are told why", async () => {
   const { deps, replies, said, flush } = fakeDeps();
   const raw = replyBody("Ev8", "UNLINKED");

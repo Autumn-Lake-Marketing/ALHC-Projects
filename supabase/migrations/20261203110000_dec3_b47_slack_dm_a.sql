@@ -92,6 +92,11 @@ create table if not exists public.slack_dm_outbox (
   category text not null check (char_length(category) between 1 and 40),
   task_id uuid,
   project_id uuid,
+  -- What the DM is about besides a task, kept on the row: the Inbox row may never be stored (the person turned
+  -- that kind's Inbox switch off), and the send-time check must still see the message / status update.
+  message_id uuid,
+  team_message_id uuid,
+  status_update_id uuid,
   payload jsonb not null default '{}'::jsonb,
   status text not null default 'pending' check (status in ('pending', 'sending', 'sent', 'mocked', 'failed', 'cancelled')),
   attempts integer not null default 0 check (attempts between 0 and 20),
@@ -186,9 +191,11 @@ begin
     return;
   end if;
   parts := public.inbox_item_email_parts(item, item.recipient_id);
-  insert into public.slack_dm_outbox (workspace_id, profile_id, inbox_item_id, category, task_id, project_id, payload)
+  insert into public.slack_dm_outbox (workspace_id, profile_id, inbox_item_id, category, task_id, project_id,
+    message_id, team_message_id, status_update_id, payload)
   values (
     ws, item.recipient_id, item.id, category, item.task_id, target_project,
+    item.message_id, item.team_message_id, item.status_update_id,
     parts || jsonb_strip_nulls(jsonb_build_object(
       'category', category,
       'item_kind', item.kind,
@@ -222,6 +229,9 @@ as $$
 declare
   t public.tasks;
   item public.inbox_items;
+  target_message uuid;
+  target_team_message uuid;
+  target_status_update uuid;
 begin
   if row_in.created_at < now() - interval '1 day' then
     return 'Not sent: more than a day late';
@@ -252,7 +262,8 @@ begin
     end if;
   end if;
   -- The same checks the email path makes (notification_email_block_reason): still an approver, and the
-  -- message / status update still there and openable.
+  -- message / status update still there and openable. The targets come from the row itself (the Inbox row may
+  -- never have been stored when that kind's Inbox switch is off), else from the Inbox item for older rows.
   if row_in.payload ->> 'event' = 'approver_added' and not exists (
     select 1 from public.task_approvers a
     where a.task_id = row_in.task_id and a.profile_id = row_in.profile_id and a.deleted_at is null
@@ -260,26 +271,37 @@ begin
     return 'Not sent: no longer an approver of this task';
   end if;
   select * into item from public.inbox_items i where i.id = row_in.inbox_item_id;
-  if item.message_id is not null and not exists (
+  target_message := coalesce(row_in.message_id, item.message_id);
+  target_team_message := coalesce(row_in.team_message_id, item.team_message_id);
+  target_status_update := coalesce(row_in.status_update_id, item.status_update_id);
+  if target_message is not null and not exists (
     select 1 from public.project_messages m
     join public.project_messages th on th.id = coalesce(m.thread_id, m.id) and th.deleted_at is null
-    where m.id = item.message_id and m.deleted_at is null
+    join public.projects pr on pr.id = m.project_id and pr.deleted_at is null
+    where m.id = target_message and m.deleted_at is null
       and public.profile_project_role(row_in.profile_id, m.project_id) is not null
   ) then
     return 'Not sent: the message was removed or can no longer be opened';
   end if;
-  if item.team_message_id is not null and not exists (
+  -- A team's messages are for whoever can view the team (can_view_team / can_read_team), read as this person:
+  -- an active member, or a workspace admin of the team's workspace, while the team is live.
+  if target_team_message is not null and not exists (
     select 1 from public.team_messages m
     join public.team_messages th on th.id = coalesce(m.thread_id, m.id) and th.deleted_at is null
     join public.teams te on te.id = m.team_id and te.deleted_at is null
-    where m.id = item.team_message_id and m.deleted_at is null
+    where m.id = target_team_message and m.deleted_at is null
+      and (
+        exists (select 1 from public.team_members tm
+                where tm.team_id = te.id and tm.profile_id = row_in.profile_id and tm.deleted_at is null)
+        or public.profile_is_workspace_admin(row_in.profile_id, te.workspace_id)
+      )
   ) then
-    return 'Not sent: the message was removed';
+    return 'Not sent: the message was removed or can no longer be opened';
   end if;
-  if item.status_update_id is not null and not exists (
+  if target_status_update is not null and not exists (
     select 1 from public.project_status_updates u
     join public.projects pr on pr.id = u.project_id and pr.deleted_at is null
-    where u.id = item.status_update_id
+    where u.id = target_status_update
       and public.profile_project_role(row_in.profile_id, u.project_id) is not null
   ) then
     return 'Not sent: they can no longer open this project';
