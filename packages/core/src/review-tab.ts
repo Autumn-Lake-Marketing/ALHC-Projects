@@ -100,22 +100,38 @@ export function parseRoundKey(key: string | null | undefined): { role: "team" | 
 }
 
 // Batch 47 (notes 6a, 9, 10): the files of one round, by its key (a file chip or a history point opens
-// it). No key, or a key of a round that isn't there (any more), is the default (reviewTabFiles).
+// it). No key, a key of a round that isn't there (any more), or a round with no files left (sent with final
+// text only, or its files removed since) is the default (reviewTabFiles).
 export function reviewTabFilesFor(
   roundKey: string | null | undefined,
   teamRounds: readonly Pick<ApprovalRound, "id" | "attachmentIds">[],
   outsideRounds: readonly Pick<TaskReviewRound, "id" | "assets">[],
   attachments: readonly TabAttachment[],
 ): ReviewTabFile[] {
+  return reviewTabShown(roundKey, teamRounds, outsideRounds, attachments).files;
+}
+
+// The round the Review tab shows for a requested key, and its files: the requested round when it has files,
+// else the latest round with files (latestRoundKey / reviewTabFiles). `key` is what the tab compares with
+// latestRoundKey to say "an older version" — so a text-only round (no files to show) never reads as an older
+// round on screen while the latest round's files are what's drawn.
+export function reviewTabShown(
+  roundKey: string | null | undefined,
+  teamRounds: readonly Pick<ApprovalRound, "id" | "attachmentIds">[],
+  outsideRounds: readonly Pick<TaskReviewRound, "id" | "assets">[],
+  attachments: readonly TabAttachment[],
+): { key: string | null; files: ReviewTabFile[] } {
   const parsed = parseRoundKey(roundKey);
+  let files: ReviewTabFile[] = [];
   if (parsed?.role === "team") {
     const round = teamRounds.find((r) => r.id === parsed.id);
-    if (round) return teamRoundFiles(round, outsideRounds, attachments);
+    if (round) files = teamRoundFiles(round, outsideRounds, attachments);
   } else if (parsed?.role === "outside") {
     const round = outsideRounds.find((r) => r.id === parsed.id);
-    if (round) return outsideRoundFiles(round);
+    if (round) files = outsideRoundFiles(round);
   }
-  return reviewTabFiles(teamRounds, outsideRounds, attachments);
+  if (parsed && files.length) return { key: `${parsed.role}:${parsed.id}`, files };
+  return { key: latestRoundKey(teamRounds, outsideRounds, attachments), files: reviewTabFiles(teamRounds, outsideRounds, attachments) };
 }
 
 // A reviewer's state on one file: approved ✓ · feedback (asked for changes on it) · pending (their round is
@@ -184,6 +200,9 @@ export type FileComment = {
   round: number | null;
   text: string;
   pin: Pick<ReviewPin, "page" | "x" | "y" | "time"> | null;
+  // A team row's approval request (its note line, its pin, or its overall message): the round it was said in,
+  // and what a "team:<request id>" link (a feedback pill) lights up.
+  requestId?: string;
 };
 
 // The task comment the Review tab's box posts for a file (so it reads on its own in the task's comments).
@@ -275,21 +294,39 @@ export function fileComments(
           round: round.number,
           text: pin.body,
           pin: { page: pin.page, x: pin.x, y: pin.y, time: pin.time },
+          requestId: request.id,
         });
       }
-      if (pinnedRequests.has(request.id)) continue;
-      const line = request.decisionNote ? parseDecisionNote(request.decisionNote, names).files.find((f) => f.name === file.name) : undefined;
-      if (!line || line.approved || !line.text.trim()) continue;
-      team.push({
-        key: `team:${request.id}`,
-        role: "team",
-        number: team.length + 1,
-        authorId: request.approverId,
-        authorName: options.nameOf(request.approverId),
-        round: round.number,
-        text: line.text.trim(),
-        pin: null,
-      });
+      const parsed = request.decisionNote ? parseDecisionNote(request.decisionNote, names) : null;
+      const line = pinnedRequests.has(request.id) ? undefined : parsed?.files.find((f) => f.name === file.name);
+      if (line && !line.approved && line.text.trim()) {
+        team.push({
+          key: `team:${request.id}`,
+          role: "team",
+          number: team.length + 1,
+          authorId: request.approverId,
+          authorName: options.nameOf(request.approverId),
+          round: round.number,
+          text: line.text.trim(),
+          pin: null,
+          requestId: request.id,
+        });
+      }
+      // The approver's message for the whole round ("What needs to change?"), shown with each of its files:
+      // a Request changes without pins has nothing else to show here (Dec 3 batch 47).
+      if (parsed?.overall && request.status !== "approved") {
+        team.push({
+          key: `teamnote:${request.id}`,
+          role: "team",
+          number: team.length + 1,
+          authorId: request.approverId,
+          authorName: options.nameOf(request.approverId),
+          round: round.number,
+          text: parsed.overall,
+          pin: null,
+          requestId: request.id,
+        });
+      }
     }
   }
   const outside: FileComment[] = [];
@@ -692,6 +729,17 @@ export function teamPinKey(pinId: string): string {
 // "link" (batch 47): arrived from a file chip elsewhere (a comment, a task name, the history); it may point
 // at a comment without a pin.
 export type ReviewHighlight = { key: string; from: "pin" | "comment" | "link" } | null;
+
+// The row a link's highlight key points at on the shown file. A feedback pill asks for "team:<request id>"
+// (that approver's note on the file); since batch 47 a decision with pins shows its pins (teampin:<pin id>)
+// instead of the note line, and a message-only decision its round message (teamnote:<request id>) — so the
+// request's first row on the file stands in. Anything else is the key itself when a row has it, else null.
+export function resolveHighlightKey(key: string, comments: readonly Pick<FileComment, "key" | "role" | "requestId">[]): string | null {
+  if (comments.some((c) => c.key === key)) return key;
+  const requestId = key.startsWith("team:") ? key.slice("team:".length) : null;
+  if (!requestId) return null;
+  return comments.find((c) => c.role === "team" && c.requestId === requestId)?.key ?? null;
+}
 
 // Clicking a pin or a comment highlights the pair; clicking the highlighted one again lets go (so does Esc).
 export function toggleHighlight(current: ReviewHighlight, key: string, from: "pin" | "comment" | "link"): ReviewHighlight {

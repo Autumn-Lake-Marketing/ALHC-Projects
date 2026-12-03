@@ -21,6 +21,7 @@ export function Popover({
   tooltip,
   buttonId,
   disabled = false,
+  autoFocus = false,
   onOpenChange,
   children,
 }: {
@@ -36,6 +37,8 @@ export function Popover({
   // Lets other controls open it (document.getElementById(buttonId).click()).
   buttonId?: string;
   disabled?: boolean;
+  // The button a Dialog focuses first when it opens (data-autofocus).
+  autoFocus?: boolean;
   onOpenChange?: (open: boolean) => void;
   children: (close: () => void) => ReactNode;
 }) {
@@ -174,6 +177,7 @@ export function Popover({
         aria-haspopup="dialog"
         aria-expanded={open}
         data-tooltip={tooltip}
+        data-autofocus={autoFocus ? "" : undefined}
         disabled={disabled}
         onClick={toggle}
         className={buttonClassName}

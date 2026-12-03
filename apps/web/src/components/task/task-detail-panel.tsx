@@ -569,7 +569,12 @@ function PaneBody({
   // The tab follows the task: another task opens on Task.
   const [tabState, setTabState] = useState<{ taskId: string; tab: PaneTab }>({ taskId: task.id, tab: "task" });
   const tab: PaneTab = tabState.taskId === task.id ? (tabState.tab === "review" && !track ? "task" : tabState.tab) : "task";
-  const setTab = (next: PaneTab) => setTabState({ taskId: task.id, tab: next });
+  const setTab = (next: PaneTab) => {
+    setTabState({ taskId: task.id, tab: next });
+    // A file chip's request is used once: leaving the Review tab forgets it, so coming back (the tab bar, the
+    // track's Done pill) opens the latest round with the viewer's decision, not the old chip's round.
+    if (next !== "review") setReviewFocus(null);
+  };
   const tabIds = useId();
   const fileCount = task.attachments.length + task.attachmentLinks.length;
 
@@ -733,7 +738,13 @@ function PaneBody({
         ) : tab === "files" ? (
           filesTab
         ) : (
-          <TaskReviewTab task={task} profiles={profiles} memberId={memberId} onGoToStep={goToStep} focus={reviewFocus} />
+          <TaskReviewTab
+            task={task}
+            profiles={profiles}
+            memberId={memberId}
+            onGoToStep={goToStep}
+            focus={reviewFocus?.taskId === task.id ? reviewFocus : null}
+          />
         )}
       </div>
       {tab !== "task" && !threeColumns ? <div className="mt-8 border-t border-zinc-100 pt-2">{activity}</div> : null}

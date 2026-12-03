@@ -429,6 +429,9 @@ function DecisionPanel({
   function onRadioKey(e: KeyboardEvent<HTMLButtonElement>, i: number) {
     if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(e.key)) return;
     e.preventDefault();
+    // The arrows move between the two choices only: the Review tab around the panel moves between files
+    // on ← / →, so the key must not reach it too.
+    e.stopPropagation();
     const next = (i + (e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : -1) + 2) % 2;
     choose(next === 0 ? "approved" : "changes_requested");
     radios.current[next]?.focus();

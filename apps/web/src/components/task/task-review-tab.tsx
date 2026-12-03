@@ -39,8 +39,9 @@ import {
   teamPinKey,
   toggleHighlight,
   reviewFileLabel,
+  resolveHighlightKey,
   reviewNextStep,
-  reviewTabFilesFor,
+  reviewTabShown,
   stepFile,
   teamFileChip,
   type FileChip,
@@ -154,9 +155,11 @@ export function TaskReviewTab({
   // Batch 47: the round on screen (null = the latest); a history point or a file chip picks another.
   const [roundKey, setRoundKey] = useState<string | null>(focus?.roundKey ?? null);
   const latestKey = latestRoundKey(teamRounds, outsideRounds, task.attachments);
-  const files = reviewTabFilesFor(roundKey, teamRounds, outsideRounds, task.attachments);
-  const viewingKey = roundKey && files.length ? roundKey : latestKey;
-  const olderRound = Boolean(roundKey && viewingKey === roundKey && roundKey !== latestKey);
+  // A round without files to show (sent with final text only) shows the latest round's files, as the latest.
+  const shown = reviewTabShown(roundKey, teamRounds, outsideRounds, task.attachments);
+  const files = shown.files;
+  const viewingKey = shown.key;
+  const olderRound = Boolean(roundKey && viewingKey && viewingKey !== latestKey);
   const labels = files.map((f, i) => reviewFileLabel(f.name, i, f.contentType));
   const [selectedId, setSelectedId] = useState<string | null>(focus?.attachmentId ?? null);
   const [highlight, setHighlight] = useState<ReviewHighlight>(focus?.highlightKey ? { key: focus.highlightKey, from: "link" } : null);
@@ -244,10 +247,18 @@ export function TaskReviewTab({
   const pinnedKeys = pinnedCommentKeys(comments, pins.map((p) => p.key));
   // A highlight whose pin isn't on the shown file any more (a newer round loaded) lets go. One that came
   // from a file chip may be a comment without a pin (batch 47).
-  const active =
-    highlight && (pinnedKeys.has(highlight.key) || (highlight.from === "link" && comments.some((c) => c.key === highlight.key)))
-      ? highlight
-      : null;
+  // A feedback pill's "team:<request id>" lights up that approver's first row on the file (a pin, the note,
+  // or the round message: resolveHighlightKey).
+  const linkKey = highlight?.from === "link" ? resolveHighlightKey(highlight.key, comments) : null;
+  const active: ReviewHighlight = !highlight
+    ? null
+    : highlight.from === "link"
+      ? linkKey
+        ? { key: linkKey, from: "link" }
+        : null
+      : pinnedKeys.has(highlight.key)
+        ? highlight
+        : null;
 
   // The first Esc lets go of a highlighted pin (wherever the focus is), the next one is the pane's: this
   // listener on the document runs before the pane's on the window, which skips a handled Escape.
@@ -290,7 +301,9 @@ export function TaskReviewTab({
 
   function onKeyDown(e: KeyboardEvent<HTMLDivElement>) {
     if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
-    if (e.altKey || e.metaKey || e.ctrlKey || e.shiftKey || isTypingTarget(e.target)) return;
+    if (e.defaultPrevented || e.altKey || e.metaKey || e.ctrlKey || e.shiftKey || isTypingTarget(e.target)) return;
+    // A radio group (the decision's Approve / Request changes) uses the arrows itself.
+    if (e.target instanceof Element && e.target.closest('[role="radiogroup"]')) return;
     if (e.target instanceof HTMLVideoElement || files.length < 2) return;
     e.preventDefault();
     const next = stepFile(index, files.length, e.key === "ArrowRight" ? 1 : -1);
@@ -307,7 +320,7 @@ export function TaskReviewTab({
   }
 
   const points = versionTimeline(teamRounds, outsideRounds, task.attachments, nameOf);
-  const viewingPoint = olderRound ? (points.find((p) => p.key === roundKey) ?? null) : null;
+  const viewingPoint = olderRound ? (points.find((p) => p.key === viewingKey) ?? null) : null;
   const canSubtask = canAddSubtask(task);
   const outsideAnswered = outsideStep?.state === "done" || outsideStep?.state === "changes" || outsideRounds.some((r) => r.decidedAt);
 
@@ -373,6 +386,9 @@ export function TaskReviewTab({
           outsideName={outsideName}
           nameOf={nameOf}
           onAction={() => runAction(next)}
+          // The viewer's own decision panel is open below: it carries the Team approver tag and is where they
+          // review, so the line above doesn't repeat the tag or offer "Review the files".
+          deciding={Boolean(myRequest && next.action?.kind === "review")}
         />
       ) : null}
 
@@ -620,7 +636,8 @@ export function TaskReviewTab({
               memberId={memberId}
               loading={loadingOutside}
               onOpen={(p) => {
-                setRoundKey(p.key === latestKey ? null : p.key);
+                // The newest point is "the latest" even when it was sent without files (text only).
+                setRoundKey(p.key === latestKey || p.current ? null : p.key);
                 setSelectedId(p.files.find((f) => !f.removed)?.id ?? null);
                 setHighlight(null);
                 scrollIntoViewGently(document.getElementById(`review-feedback-${task.id}`));
@@ -658,6 +675,7 @@ function StatusLine({
   outsideName,
   nameOf,
   onAction,
+  deciding = false,
 }: {
   step: NextStep;
   track: ApprovalTrack | null;
@@ -667,16 +685,18 @@ function StatusLine({
   outsideName: string;
   nameOf: (id: string) => string;
   onAction: () => void;
+  deciding?: boolean;
 }) {
   // The step the line is about, for "sent … by …" and "due …".
   const about = step.role === "outside" ? outsideStep : step.role === "team" ? teamStep : (teamStep ?? outsideStep);
-  const tagRole: "team" | "outside" | null = step.role === "outside" ? "outside" : step.role === "team" ? "team" : null;
+  const tagRole: "team" | "outside" | null = deciding ? null : step.role === "outside" ? "outside" : step.role === "team" ? "team" : null;
+  const action = deciding ? null : step.action;
   const tagName = tagRole === "outside" ? outsideName : tagRole === "team" ? teamName : "";
   // "Sent …" only for a step that went out this round (not under "the email didn't go out").
   const sent =
     about?.sentAt && about.status !== "The email didn’t go out" && (about.state === "current" || about.state === "changes" || about.state === "rejected") ? about.sentAt : null;
   const due = about?.dueOn && (about.state === "current" || about.state === "locked") ? about.dueOn : null;
-  const ActionIcon = step.action?.kind === "review" || step.action?.label === "Decide" ? Check : step.action?.label.startsWith("Upload") ? Upload : Send;
+  const ActionIcon = action?.kind === "review" || action?.label === "Decide" ? Check : action?.label.startsWith("Upload") ? Upload : Send;
   const amber = step.role === "outside";
   return (
     <section
@@ -711,15 +731,15 @@ function StatusLine({
             </p>
           ) : null}
         </div>
-        {step.action ? (
+        {action ? (
           <button
             type="button"
             onClick={onAction}
             className={`btn-primary h-8 shrink-0 px-3 text-xs ${amber ? "bg-amber-600 hover:bg-amber-700" : ""}`}
-            data-review-action={step.action.kind}
+            data-review-action={action.kind}
           >
             <ActionIcon className="size-3.5" aria-hidden />
-            {step.action.label}
+            {action.label}
           </button>
         ) : null}
       </div>
@@ -910,10 +930,11 @@ function StripFile({
 }
 
 // The round a comment was made in, as a round key (a feedback subtask's chip opens that round).
-function roundKeyOfComment(c: FileComment, teamRounds: readonly ApprovalRound[]): string | null {
+export function roundKeyOfComment(c: FileComment, teamRounds: readonly ApprovalRound[]): string | null {
   if (c.role === "team") {
-    const requestId = c.key.slice("team:".length);
-    const round = teamRounds.find((r) => r.requests.some((q) => q.id === requestId));
+    // Every team row (a note line, a pin, the round message) carries its request; its round is the one.
+    const requestId = c.requestId ?? (c.key.startsWith("team:") ? c.key.slice("team:".length) : null);
+    const round = requestId ? teamRounds.find((r) => r.requests.some((q) => q.id === requestId)) : undefined;
     return round ? `team:${round.id}` : null;
   }
   if (c.role === "outside") {

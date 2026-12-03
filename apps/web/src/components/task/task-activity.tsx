@@ -1005,7 +1005,9 @@ function CommentItem({
               <>
                 {/* Batch 47 (note 6a): a comment posted on a file from the Review tab starts with the file. */}
                 <FileChip file={fileTarget.file} taskId={taskId} highlightKey={sending ? null : `comment:${comment.id}`} className="align-baseline" />
-                {": "}
+                {/* The chip's own box separates it from the text; a visible ":" after its padding read as
+                    "…jpg : Awesome". Screen readers still hear "file: text". */}
+                <span className="sr-only">:</span>{" "}
                 <MentionText body={fileTarget.rest.trimStart()} people={mentioned} describe={describe} teams={teams} refs={refs} />
               </>
             ) : (
