@@ -191,6 +191,12 @@ export async function slackCreateChannel(token: string, name: string, isPrivate:
   return channelOf(await slackPostJson("conversations.create", token, { name, is_private: isPrivate }));
 }
 
+// Adds people to a channel (conversations.invite: groups:write for a private one). A private channel the app
+// makes has the app as its only member until someone is invited; Slack lets nobody join it otherwise.
+export async function slackInviteToChannel(token: string, channelId: string, userIds: string[]): Promise<void> {
+  await slackPostJson("conversations.invite", token, { channel: channelId, users: userIds.join(",") });
+}
+
 export async function slackJoinChannel(token: string, channelId: string): Promise<SlackChannelState> {
   return channelOf(await slackPostJson("conversations.join", token, { channel: channelId }));
 }

@@ -1,6 +1,7 @@
 // Big move 1: the slack area's reads (Nov 2 notes, batch 14, 105). Every read runs as the caller through
 // ctx.db; no Next.js here.
 import { read, type ApiContext } from "../core/context";
+import { check } from "../core/db";
 import { ApiError, forbidden } from "../core/errors";
 import { NO_SLACK, parseSlackSettings, type SlackSettings } from "../../slack";
 
@@ -23,8 +24,12 @@ export async function requireSlackAdmin(ctx: ApiContext): Promise<void> {
 
 // The workspace's bot token (slack_bot_token is service_role only: the adapter calls this with the service
 // role's context, and only after requireSlackAdmin passed with the person's own).
+// A failed read (the database or the network) is that error, never "not connected": background senders
+// retry it instead of giving up on what they were sending.
 export async function getSlackBotToken(ctx: ApiContext): Promise<string> {
-  const { data: token } = await ctx.db.rpc("slack_bot_token", {});
+  const result = await ctx.db.rpc("slack_bot_token", {});
+  check(result);
+  const token = result.data;
   if (typeof token !== "string" || !token) throw new ApiError("not_found", "Connect Slack first");
   return token;
 }

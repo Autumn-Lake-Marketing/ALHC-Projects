@@ -81,6 +81,9 @@ function ChooseChannel({
   const [touched, setTouched] = useState(false);
   const ids = useId();
   const problem = slackChannelNameProblem(name);
+  // A private channel the app makes has only the app in it until someone is invited, so the app invites
+  // the person making it: that needs their own Slack link.
+  const canMakePrivate = Boolean(slack.me && !slack.me.broken);
   const options = slack.destinations
     .filter((d) => d.kind === "channel")
     .map((d) => ({
@@ -94,10 +97,10 @@ function ChooseChannel({
     setTouched(true);
     if (problem) return;
     run(async () => {
-      const result = await createProjectSlackChannel(projectId, name, isPrivate);
+      const result = await createProjectSlackChannel(projectId, name, isPrivate && canMakePrivate);
       if (result.channel) {
         onLinked(result.channel);
-        notify(`Made #${result.channel.channel.name}. Project activity posts there now.`);
+        notify(result.warning ?? `Made #${result.channel.channel.name}. Project activity posts there now.`);
       }
       return result;
     });
@@ -152,9 +155,21 @@ function ChooseChannel({
           </p>
         ) : null}
         <label className="mt-3 flex items-center gap-2 text-sm text-zinc-700">
-          <input type="checkbox" className="size-4" checked={isPrivate} onChange={(e) => setIsPrivate(e.target.checked)} />
+          <input
+            type="checkbox"
+            className="size-4"
+            checked={isPrivate && canMakePrivate}
+            disabled={!canMakePrivate}
+            aria-describedby={`${ids}-private`}
+            onChange={(e) => setIsPrivate(e.target.checked)}
+          />
           Private channel
         </label>
+        <p id={`${ids}-private`} className="mt-1 text-xs text-zinc-500" data-private-note>
+          {canMakePrivate
+            ? "Only people invited can see a private channel. The app adds you; invite others in Slack."
+            : "To make a private channel, link your Slack account first (Settings → Notifications). The app adds you to it."}
+        </p>
         <button type="submit" className="btn-primary mt-3" disabled={pending}>
           Make channel
         </button>

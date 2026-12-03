@@ -1,6 +1,7 @@
 // Dec 3 batch 47 (S10, Avi's notes 15 and 16): Slack DMs and what comes back from Slack — pure rules shared
 // by the DM drain (apps/web/src/lib/slack-dm.ts) and the inbound routes (/api/slack/events,
 // /api/slack/interactivity). No network, no tokens, nothing framework-specific.
+import { isApiError } from "./api/core/errors";
 import { SLACK_SHORTCUT_CALLBACK } from "./slack";
 
 // --------------------------------------------------------------------------------------------------------
@@ -136,6 +137,18 @@ export function slackDmFailure(code: string): SlackDmFailure {
   return "error";
 }
 
+// When a drain run can't post at all, what every row it still holds gets: the same outcome for all of them,
+// never a made-up final "not connected". No bot token because Slack isn't connected (not_found) is final;
+// a failed read of the token (the database or the network) is a retry. After Slack refused the token or a
+// scope, the rest get that same answer (auth / scope), as if each had been tried.
+export type SlackDmStop = { outcome: SlackDmFailure; errorCode: string; neededScopes?: string[] | null };
+
+export function slackDmTokenReadStop(error: unknown): SlackDmStop {
+  return isApiError(error) && error.code === "not_found"
+    ? { outcome: "error", errorCode: "not_connected" }
+    : { outcome: "retry", errorCode: "token_unavailable" };
+}
+
 // --------------------------------------------------------------------------------------------------------
 // Inbound: Events API
 // --------------------------------------------------------------------------------------------------------
@@ -164,7 +177,11 @@ export function slackEventAction(body: unknown): SlackEventAction {
   const team = str(o.team_id);
   if (!event || !eventId || !team) return { kind: "ignore", reason: "shape" };
   if (event.type !== "message") return { kind: "ignore", reason: "event_type" };
-  if (event.subtype !== undefined && event.subtype !== null) return { kind: "ignore", reason: "subtype" };
+  // A reply also sent to the channel ("Also send to #channel") is still a reply: subtype thread_broadcast,
+  // with the same user, ts, thread_ts, and text. Edits, removals, bot messages, and the rest stay ignored.
+  if (event.subtype !== undefined && event.subtype !== null && event.subtype !== "thread_broadcast") {
+    return { kind: "ignore", reason: "subtype" };
+  }
   if (event.bot_id || event.bot_profile) return { kind: "ignore", reason: "bot" };
   const channel = str(event.channel);
   const thread = str(event.thread_ts);

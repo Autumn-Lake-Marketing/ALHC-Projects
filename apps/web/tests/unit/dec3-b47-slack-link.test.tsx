@@ -176,6 +176,8 @@ test("the card: linked, and broken with Reconnect", () => {
   assert.match(linked, /Linked as <span[^>]*>Lee<\/span>/);
   assert.match(linked, /Unlink/);
   assert.doesNotMatch(linked, /Reconnect/);
+  // Alone on its row, Unlink lines up with "Linked as …" (the ghost button's padding pulled back).
+  assert.match(linked, /<button[^>]*data-slack-unlink="true"[^>]*class="[^"]*-ml-2/);
   const broken = render(
     <SlackLinkCard
       teamName="AL"
@@ -186,6 +188,8 @@ test("the card: linked, and broken with Reconnect", () => {
   assert.match(broken, /Slack can’t reach you any more/);
   assert.match(broken, /deactivated/);
   assert.match(broken, /Reconnect/);
+  // Next to Reconnect it keeps its padding (a gap, not an overlap).
+  assert.doesNotMatch(broken, /<button[^>]*data-slack-unlink="true"[^>]*class="[^"]*-ml-2/);
 });
 
 test("the card's code box: one-time-code, numbers only, Escape goes back a step", () => {
@@ -204,6 +208,17 @@ test("the start action never logs the code or an address, and uses the service r
   assert.doesNotMatch(start.slice(0, start.indexOf("export async function confirmSlackLink")), /console\./);
   assert.ok(start.indexOf("slackLinkAllowed(ctx)") < start.indexOf("adminContext()"));
   assert.match(start, /randomInt\(0, 1_000_000\)/);
+});
+
+test("F21: every Slack look-up is counted first, and a typed address learns no Slack name", () => {
+  const src = fs.readFileSync("src/lib/actions/slack.ts", "utf8");
+  const start = src.slice(src.indexOf("export async function startSlackLink"), src.indexOf("export async function confirmSlackLink"));
+  const counted = start.indexOf("noteSlackLinkLookup(admin, user.id)");
+  assert.ok(counted > 0 && counted < start.indexOf("slackLookupByEmail("), "the limit applies before Slack is asked");
+  assert.match(start, /sentTo: typed && typed !== ownEmail \? null : member\.name/);
+  const sql = fs.readFileSync("../../supabase/migrations/20261203080000_dec3_b47_slack_link_a.sql", "utf8");
+  assert.match(sql, /if recent >= 10 then\n\s+raise exception 'Too many tries in the last hour/);
+  assert.match(sql, /grant execute on function public\.note_slack_link_lookup\(uuid\) to service_role;/);
 });
 
 // ---------------------------------------------------------------------------------------------------------

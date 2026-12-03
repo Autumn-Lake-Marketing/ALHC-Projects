@@ -178,7 +178,14 @@ export function SlackLinkCard({
                     {pending ? "Sending a code…" : "Reconnect"}
                   </button>
                 ) : null}
-                <button type="button" disabled={pending} onClick={unlink} className="btn-ghost text-red-700 hover:bg-red-50">
+                <button
+                  type="button"
+                  disabled={pending}
+                  onClick={unlink}
+                  data-slack-unlink
+                  // Alone on its row, the ghost button's padding would indent its word past the text above.
+                  className={`btn-ghost text-red-700 hover:bg-red-50${broken ? "" : " -ml-2"}`}
+                >
                   Unlink
                 </button>
               </div>

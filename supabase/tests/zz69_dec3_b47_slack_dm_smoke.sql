@@ -76,7 +76,9 @@ begin
   perform public.add_project_member(p, 'b69-viewer@example.com', 'viewer');
   perform public.add_project_member(p, 'b69-other@example.com', 'editor');
   insert into public.sections (project_id, name, sort_order) values (p, 'Intake', 1024) returning id into s;
-  perform public.set_project_slack_channel(p, '{"id": "C0B69CHAN", "name": "b69-launch"}'::jsonb, null, null);
+  perform public.set_project_slack_channel(p, jsonb_build_object('destination_id',
+    (select (d ->> 'id')::uuid from jsonb_array_elements(public.slack_settings() -> 'destinations') d where d ->> 'name' = 'b69-launch')),
+    null, null);
   t := public.create_task(p, s, 'B69 thread task');
   insert into b69_ids values ('p', p), ('s', s), ('t', t);
 end $$;
@@ -358,6 +360,95 @@ begin
     = (select id from b69_ids where name = 's'), 'in the first section';
   assert exists (select 1 from public.task_stories where task_id = t.id and kind = 'created' and data ->> 'via' = 'slack'),
     'the activity says it came from Slack';
+end $$;
+
+
+-- ---------------------------------------------------------------------------------------------
+-- Review F10 / F17: message and status update DMs carry their project, so the send-time check applies
+-- project mutes and project access; approver_added DMs check the person is still an approver.
+-- ---------------------------------------------------------------------------------------------
+
+set role authenticated;
+select set_config('request.jwt.claim.sub', 'a3100690-0000-4000-8000-000000000002', false) is not null as ok \gset
+select public.set_notification_setting('status_update', 'slack', true) is null as ok \gset
+select set_config('request.jwt.claim.sub', 'a3100690-0000-4000-8000-000000000001', false) is not null as ok \gset
+do $$
+declare
+  q uuid;
+begin
+  insert into public.projects (workspace_id, name) values ('00000000-0000-4000-8000-000000000001', 'B69 Q') returning id into q;
+  perform public.add_project_member(q, 'b69-editor@example.com', 'editor');
+  insert into b69_ids values ('q', q);
+  perform public.set_project_status((select id from b69_ids where name = 'p'), 'at_risk', 'B69 behind on print');
+  perform public.set_project_status(q, 'off_track', 'B69 Q stalled');
+end $$;
+
+reset role;
+do $$
+declare
+  r public.slack_dm_outbox;
+begin
+  select * into r from public.slack_dm_outbox
+  where profile_id = 'a3100690-0000-4000-8000-000000000002' and category = 'status_update'
+    and project_id = (select id from b69_ids where name = 'p');
+  assert r.id is not null and r.task_id is null and r.status = 'pending',
+    'a status update DM is queued with its project (not with project and task both empty)';
+  insert into b69_ids values ('su_p', r.id);
+  select * into r from public.slack_dm_outbox
+  where profile_id = 'a3100690-0000-4000-8000-000000000002' and category = 'status_update'
+    and project_id = (select id from b69_ids where name = 'q');
+  assert r.id is not null, 'and the one about Q';
+  insert into b69_ids values ('su_q', r.id);
+end $$;
+
+-- Eli mutes P and leaves Q while the DMs wait: neither goes out.
+set role authenticated;
+select set_config('request.jwt.claim.sub', 'a3100690-0000-4000-8000-000000000002', false) is not null as ok \gset
+select public.mute_notifications('project', null, (select id from b69_ids where name = 'p'), 'settings') is not null as ok \gset
+select set_config('request.jwt.claim.sub', 'a3100690-0000-4000-8000-000000000001', false) is not null as ok \gset
+select public.remove_project_member((select id from b69_ids where name = 'q'), 'a3100690-0000-4000-8000-000000000002') is null as ok \gset
+reset role;
+
+set role service_role;
+do $$
+declare
+  claimed jsonb[] := array(select public.claim_slack_dms(25));
+begin
+  assert not exists (select 1 from unnest(claimed) x where x ->> 'id' in (
+      (select id::text from b69_ids where name = 'su_p'), (select id::text from b69_ids where name = 'su_q'))),
+    format('neither is handed out, got %s', claimed);
+end $$;
+reset role;
+do $$
+begin
+  assert (select status = 'failed' and last_error = 'Not sent: turned off or muted'
+          from public.slack_dm_outbox where id = (select id from b69_ids where name = 'su_p')),
+    'a muted project stops its status update DM at send time';
+  assert (select status = 'failed' and last_error = 'Not sent: they can no longer open this project'
+          from public.slack_dm_outbox where id = (select id from b69_ids where name = 'su_q')),
+    'losing the project stops its status update DM at send time';
+end $$;
+update public.notification_mutes set deleted_at = now()
+where profile_id = 'a3100690-0000-4000-8000-000000000002' and deleted_at is null;
+
+-- Eli was never an approver of A: an approver_added DM about it isn't sent.
+insert into public.slack_dm_outbox (workspace_id, profile_id, category, task_id, payload) values
+  ('00000000-0000-4000-8000-000000000001', 'a3100690-0000-4000-8000-000000000002', 'approval_request',
+   (select id from b69_ids where name = 'a'), '{"title": "B69 approve", "event": "approver_added"}');
+set role service_role;
+do $$
+declare
+  claimed jsonb[] := array(select public.claim_slack_dms(25));
+begin
+  assert not exists (select 1 from unnest(claimed) x where x -> 'payload' ->> 'event' = 'approver_added'),
+    format('not handed out, got %s', claimed);
+end $$;
+reset role;
+do $$
+begin
+  assert (select status = 'failed' and last_error = 'Not sent: no longer an approver of this task'
+          from public.slack_dm_outbox where payload ->> 'event' = 'approver_added'),
+    'an approver_added DM checks the person still approves';
 end $$;
 
 select 'dec3 batch47 slack dm smoke: all assertions passed' as result;

@@ -96,3 +96,39 @@ test("the card: Slack not connected, choosing a channel, and a connected one", (
   assert.doesNotMatch(privateChannel, /is public/);
   assert.match(privateChannel, /Slack is disconnected/);
 });
+
+test("F16: a private channel needs the maker's own Slack link, and the app invites them", () => {
+  const choose = renderToStaticMarkup(
+    <ProjectSlackChannelSetting projectId={PROJECT} projectName="Spring Launch" projectVisibility="private" slack={connected} initial={null} />,
+  );
+  assert.match(choose, /<input type="checkbox"[^>]*disabled=""[^>]*\/>Private channel/, "no private channel without a Slack link");
+  assert.match(choose, /link your Slack account first/);
+  const me = { slackUserId: "U0B47ME", displayName: "Lee", linkedAt: null, broken: null };
+  const linkedMe = renderToStaticMarkup(
+    <ProjectSlackChannelSetting projectId={PROJECT} projectName="Spring Launch" projectVisibility="private" slack={{ ...connected, me }} initial={null} />,
+  );
+  assert.doesNotMatch(linkedMe, /<input type="checkbox"[^>]*disabled=""[^>]*\/>Private channel/);
+  assert.match(linkedMe, /The app adds you/);
+
+  const action = fs.readFileSync("src/lib/actions/slack-channels.ts", "utf8");
+  const create = action.slice(action.indexOf("export async function createProjectSlackChannel"), action.indexOf("export async function linkProjectSlackChannel"));
+  assert.ok(create.indexOf("me.slackUserId") < create.indexOf("slackCreateChannel("), "the link is checked before Slack makes anything");
+  assert.ok(create.indexOf("slackCreateChannel(") < create.indexOf("slackInviteToChannel("), "then the maker is invited");
+  const api = fs.readFileSync("src/lib/slack-api.ts", "utf8");
+  assert.match(api, /"conversations\.invite"/);
+});
+
+test("F15: a made channel is listed by the service role from Slack's answer; the person's call carries only a destination", () => {
+  const action = fs.readFileSync("src/lib/actions/slack-channels.ts", "utf8");
+  assert.match(action, /registerProjectSlackChannel\(admin, \{/);
+  assert.match(action, /channel: \{ id: made\.id, name: made\.name, isPrivate: made\.is_private \}/, "Slack's own answer");
+  assert.doesNotMatch(action, /setProjectSlackChannel\(ctx, projectId, \{\s*channel:/, "never typed channel data");
+  const sql = fs.readFileSync("../../supabase/migrations/20261203090000_dec3_b47_slack_channels_a.sql", "utf8");
+  const setter = sql.slice(
+    sql.indexOf("create or replace function public.set_project_slack_channel("),
+    sql.indexOf("create or replace function public.register_project_slack_channel("),
+  );
+  assert.doesNotMatch(setter, /update public\.slack_destinations/, "the client RPC never changes a shared destination");
+  assert.doesNotMatch(setter, /insert into public\.slack_destinations/, "nor adds one");
+  assert.match(sql, /grant execute on function public\.register_project_slack_channel\(uuid, uuid, jsonb\) to service_role;/);
+});

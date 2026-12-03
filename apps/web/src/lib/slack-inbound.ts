@@ -119,18 +119,28 @@ export async function handleSlackInteractivity(
   const action = slackShortcutAction(payload);
   if (action.kind === "ignore") return json(200, {});
   if (!deps.writable) return json(503, { ...SLACK_NOT_SET_UP });
-  const link = await deps.permalink(action.channel, action.messageTs).catch(() => null);
-  const answer = await deps.createTask({
-    team: action.team,
-    user: action.user,
-    channel: action.channel,
-    messageTs: action.messageTs,
-    title: slackTaskTitle(action.text),
-    notes: slackTaskNotes(action.text, link),
-  });
+  // Slack wants the answer within 3 seconds; asking Slack for the permalink and making the task (with every
+  // task trigger) can take longer on a cold start, so both happen after the answer, and the person hears
+  // the outcome through the response_url. create_task_from_slack is idempotent per message and person.
   const settings = `${deps.origin.replace(/\/+$/, "")}/?settings=notifications`;
-  const text = slackInboundReply(answer.status, taskUrl(deps.origin, answer), settings);
   const url = action.responseUrl;
-  if (url) deps.later(() => deps.respond(url, text));
+  deps.later(async () => {
+    let text: string;
+    try {
+      const link = await deps.permalink(action.channel, action.messageTs).catch(() => null);
+      const answer = await deps.createTask({
+        team: action.team,
+        user: action.user,
+        channel: action.channel,
+        messageTs: action.messageTs,
+        title: slackTaskTitle(action.text),
+        notes: slackTaskNotes(action.text, link),
+      });
+      text = slackInboundReply(answer.status, taskUrl(deps.origin, answer), settings);
+    } catch {
+      text = slackInboundReply("failed", null, settings);
+    }
+    if (url) await deps.respond(url, text);
+  });
   return json(200, {});
 }

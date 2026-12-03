@@ -19,6 +19,8 @@ import {
   slackDmFailure,
   slackDmLinks,
   slackDmMessage,
+  slackDmTokenReadStop,
+  type SlackDmStop,
   type SlackDmRow,
 } from "@alhc/core/slack-notify";
 import { backgroundOrigin } from "@/lib/origin";
@@ -59,8 +61,15 @@ export async function drainSlackDms(options: { max?: number } = {}): Promise<Sla
   if (rows.length === 0) return counts;
 
   let token: string | null = null;
+  // Set when this run can't post any more: every row it still holds gets that same outcome (a failed token
+  // read is retried; Slack refusing the token or a scope is that answer, not "not connected").
+  let stop: SlackDmStop | null = null;
   if (!mocked()) {
-    token = await getSlackBotToken(ctx).catch(() => null);
+    try {
+      token = await getSlackBotToken(ctx);
+    } catch (error) {
+      stop = slackDmTokenReadStop(error);
+    }
   }
   const origin = backgroundOrigin() ?? "https://alhc-projects.vercel.app";
 
@@ -76,9 +85,11 @@ export async function drainSlackDms(options: { max?: number } = {}): Promise<Sla
       counts.mocked += 1;
       continue;
     }
-    if (!token) {
-      await completeSlackDm(ctx, row.id, "error", { errorCode: "not_connected" });
-      counts.failed += 1;
+    if (stop || !token) {
+      const { outcome: kind, errorCode, neededScopes } = stop ?? { outcome: "error" as const, errorCode: "not_connected" };
+      const outcome = await completeSlackDm(ctx, row.id, kind, { errorCode, neededScopes });
+      if (outcome === "pending") counts.retrying += 1;
+      else counts.failed += 1;
       continue;
     }
     const message = slackDmMessage(row.payload, slackDmLinks(origin, row.payload, await muteLinks(ctx, origin, row)));
@@ -93,15 +104,13 @@ export async function drainSlackDms(options: { max?: number } = {}): Promise<Sla
     } catch (cause) {
       const code = cause instanceof SlackApiError ? cause.code : cause instanceof Error && cause.name === "TimeoutError" ? "timeout" : "network";
       const kind = slackDmFailure(code);
-      const outcome = await completeSlackDm(ctx, row.id, kind, {
-        errorCode: code,
-        neededScopes: cause instanceof SlackApiError ? cause.needed : null,
-      });
+      const neededScopes = cause instanceof SlackApiError ? cause.needed : null;
+      const outcome = await completeSlackDm(ctx, row.id, kind, { errorCode: code, neededScopes });
       if (outcome === "pending") counts.retrying += 1;
       else counts.failed += 1;
       console.warn(`[slack-dm] not sent id=${row.id} code=${code}`);
-      // A revoked token or a missing scope fails every other DM of this run the same way.
-      if (kind === "auth" || kind === "scope") token = null;
+      // A revoked token or a missing scope fails every other DM of this run the same way (with that answer).
+      if (kind === "auth" || kind === "scope") stop = { outcome: kind, errorCode: code, neededScopes };
     }
   }
   return counts;

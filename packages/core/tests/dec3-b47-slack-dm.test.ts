@@ -1,10 +1,12 @@
 // Dec 3 batch 47 (S10): Slack DMs and the inbound Slack rules (@alhc/core/slack-notify).
 import assert from "node:assert/strict";
 import test from "node:test";
+import { ApiError } from "../src/api/core/errors";
 import { resolveNotificationSettings, SLACK_DEFAULT_ON } from "../src/notifications";
 import {
   parseSlackDmRow,
   slackDmFailure,
+  slackDmTokenReadStop,
   slackDmLinks,
   slackDmMessage,
   slackDmVerb,
@@ -107,6 +109,13 @@ test("Slack errors map to what happens next", () => {
   assert.equal(slackDmFailure("http_503"), "retry");
   assert.equal(slackDmFailure("timeout"), "retry");
   assert.equal(slackDmFailure("msg_too_long"), "error");
+  // Review F18: a failed token read is retried; only "Slack isn't connected" is final.
+  assert.deepEqual(slackDmTokenReadStop(new ApiError("failed", "db down")), { outcome: "retry", errorCode: "token_unavailable" });
+  assert.deepEqual(slackDmTokenReadStop(new TypeError("fetch failed")), { outcome: "retry", errorCode: "token_unavailable" });
+  assert.deepEqual(slackDmTokenReadStop(new ApiError("not_found", "Connect Slack first")), {
+    outcome: "error",
+    errorCode: "not_connected",
+  });
 });
 
 const reply = (event: Record<string, unknown>) => ({
@@ -129,6 +138,19 @@ test("events: url_verification, thread replies, and everything else ignored", ()
     text: "On it",
   });
   assert.equal(slackEventAction(reply({ subtype: "message_changed" })).kind, "ignore", "edits");
+  assert.equal(slackEventAction(reply({ subtype: "message_deleted" })).kind, "ignore", "removals");
+  // Review F19: "Also send to #channel" is still a thread reply.
+  assert.deepEqual(slackEventAction(reply({ subtype: "thread_broadcast", text: "Done, see above" })), {
+    kind: "reply",
+    eventId: "Ev1",
+    team: "T1",
+    channel: "C0B69CHAN",
+    thread: "1.000",
+    ts: "2.000",
+    user: "U1",
+    text: "Done, see above",
+  });
+  assert.equal(slackEventAction(reply({ subtype: "thread_broadcast", bot_id: "B1" })).kind, "ignore", "the bot's own broadcast");
   assert.equal(slackEventAction(reply({ bot_id: "B1" })).kind, "ignore", "the bot's own messages");
   assert.equal(slackEventAction(reply({ thread_ts: undefined })).kind, "ignore", "not in a thread");
   assert.equal(slackEventAction(reply({ thread_ts: "2.000" })).kind, "ignore", "the thread's first message");

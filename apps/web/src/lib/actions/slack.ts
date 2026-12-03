@@ -128,8 +128,12 @@ export async function startSlackLink(email?: string | null): Promise<ActionResul
     const admin = adminContext();
     if (!admin) throw new ApiError("failed", "Linking Slack needs the server's service key. Ask whoever runs the app.");
     const token = await slackQueries.getSlackBotToken(admin);
-    const lookupEmail = typed || user.email?.toLowerCase() || "";
+    const ownEmail = user.email?.toLowerCase() || "";
+    const lookupEmail = typed || ownEmail;
     if (!lookupEmail) return { needsEmail: true, triedEmail: null };
+    // Every look-up is counted before Slack is asked (10 an hour per person), so nobody can test which
+    // addresses have a Slack account at will, or use up the workspace's look-up limit.
+    await slackApi.noteSlackLinkLookup(admin, user.id);
 
     let member;
     try {
@@ -158,7 +162,9 @@ export async function startSlackLink(email?: string | null): Promise<ActionResul
       await slackApi.cancelSlackLinkRequest(admin, requestId).catch(() => undefined);
       throw new ApiError("failed", slackErrorMessage(error));
     }
-    return { sentTo: member.name };
+    // A typed address that isn't the person's own sign-in email gets no Slack name back until the code is
+    // confirmed: the name would tell them whose account that address is.
+    return { sentTo: typed && typed !== ownEmail ? null : member.name };
   }, LINK_OPTIONS);
 }
 
