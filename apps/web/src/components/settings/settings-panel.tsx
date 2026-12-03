@@ -9,6 +9,7 @@ import { CalendarSyncSettings } from "@/components/settings/calendar-sync";
 import { EmailDigestSettings } from "@/components/settings/email-digest-settings";
 import { EmailForwardingSection } from "@/components/settings/email-forwarding";
 import { MyWorkdays } from "@/components/settings/my-workdays";
+import { SlackLinkSection } from "@/components/settings/slack-link";
 import {
   InboxNotifications,
   NotificationMatrix,
@@ -134,6 +135,8 @@ export function SettingsPanel({
               ) : (
                 <LoadFailed what="the email digest settings" onRetry={onRetry} />
               )}
+              {/* Dec 3 batch 47 (note 15): connect your own Slack (shown once the workspace's Slack is connected). */}
+              <SlackLinkSection />
               <NotificationMatrix
                 email={data.me.email}
                 settings={{

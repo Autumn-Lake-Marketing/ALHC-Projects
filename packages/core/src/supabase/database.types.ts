@@ -7177,6 +7177,33 @@ export type Database = {
         Args: { target_workspace?: string | null };
         Returns: string | null;
       };
+      begin_slack_link: {
+        Args: {
+          target_profile: string;
+          slack_team: string;
+          slack_user: string;
+          link_name: string | null;
+          link_email: string | null;
+          link_code: string;
+        };
+        Returns: string;
+      };
+      cancel_slack_link_request: {
+        Args: { request: string };
+        Returns: boolean;
+      };
+      confirm_slack_link: {
+        Args: { link_code: string };
+        Returns: Json;
+      };
+      slack_link_allowed: {
+        Args: Record<PropertyKey, never>;
+        Returns: boolean;
+      };
+      unlink_slack: {
+        Args: Record<PropertyKey, never>;
+        Returns: boolean;
+      };
       set_project_show_completed: {
         Args: { target_project: string; show: boolean | null };
         Returns: boolean | null;
