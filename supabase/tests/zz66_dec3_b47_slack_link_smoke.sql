@@ -30,7 +30,7 @@ do $$
 declare
   t text;
 begin
-  foreach t in array array['slack_user_links', 'slack_link_requests'] loop
+  foreach t in array array['slack_user_links', 'slack_link_requests', 'slack_link_lookups'] loop
     assert (select relrowsecurity from pg_class where oid = ('public.' || t)::regclass), t || ': RLS on';
     assert not has_table_privilege('anon', 'public.' || t, 'select'), t || ': nothing for anon';
     assert not has_table_privilege('authenticated', 'public.' || t, 'select')
@@ -43,7 +43,8 @@ begin
     assert has_function_privilege('authenticated', 'public.' || t, 'execute'), t || ': for the signed-in person';
     assert not has_function_privilege('anon', 'public.' || t, 'execute'), t || ': nothing for anon';
   end loop;
-  foreach t in array array['begin_slack_link(uuid, text, text, text, text, text)', 'cancel_slack_link_request(uuid)'] loop
+  foreach t in array array['begin_slack_link(uuid, text, text, text, text, text)', 'cancel_slack_link_request(uuid)',
+                           'note_slack_link_lookup(uuid)'] loop
     assert not has_function_privilege('authenticated', 'public.' || t, 'execute')
       and not has_function_privilege('anon', 'public.' || t, 'execute')
       and has_function_privilege('service_role', 'public.' || t, 'execute'), t || ': service role only';
@@ -268,6 +269,28 @@ begin
   end;
   assert public.cancel_slack_link_request((select id from public.slack_link_requests
     where profile_id = 'a3100660-0000-4000-8000-000000000003' and used_at is null and cancelled_at is null)), 'cancelled';
+end $$;
+
+-- Review F21: email look-ups in Slack are counted per person before Slack is asked (10 an hour).
+do $$
+begin
+  for i in 1 .. 10 loop
+    perform public.note_slack_link_lookup('a3100660-0000-4000-8000-000000000003');
+  end loop;
+  begin
+    perform public.note_slack_link_lookup('a3100660-0000-4000-8000-000000000003');
+    raise exception '10 look-ups an hour';
+  exception when check_violation then null;
+  end;
+  assert (select count(*) from public.slack_link_lookups where profile_id = 'a3100660-0000-4000-8000-000000000003') = 10,
+    'the refused one isn''t counted';
+  -- Someone else has their own count.
+  perform public.note_slack_link_lookup('a3100660-0000-4000-8000-000000000002');
+  begin
+    perform public.note_slack_link_lookup('00000000-0000-4000-8000-0000000000ff');
+    raise exception 'only people in the workspace';
+  exception when insufficient_privilege then null;
+  end;
 end $$;
 
 -- ---------------------------------------------------------------------------------------------

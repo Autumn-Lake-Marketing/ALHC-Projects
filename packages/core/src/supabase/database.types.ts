@@ -7305,6 +7305,10 @@ export type Database = {
         Args: { request: string };
         Returns: boolean;
       };
+      note_slack_link_lookup: {
+        Args: { target_profile: string };
+        Returns: undefined;
+      };
       confirm_slack_link: {
         Args: { link_code: string };
         Returns: Json;

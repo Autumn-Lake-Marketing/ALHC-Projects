@@ -210,6 +210,17 @@ test("the start action never logs the code or an address, and uses the service r
   assert.match(start, /randomInt\(0, 1_000_000\)/);
 });
 
+test("F21: every Slack look-up is counted first, and a typed address learns no Slack name", () => {
+  const src = fs.readFileSync("src/lib/actions/slack.ts", "utf8");
+  const start = src.slice(src.indexOf("export async function startSlackLink"), src.indexOf("export async function confirmSlackLink"));
+  const counted = start.indexOf("noteSlackLinkLookup(admin, user.id)");
+  assert.ok(counted > 0 && counted < start.indexOf("slackLookupByEmail("), "the limit applies before Slack is asked");
+  assert.match(start, /sentTo: typed && typed !== ownEmail \? null : member\.name/);
+  const sql = fs.readFileSync("../../supabase/migrations/20261203080000_dec3_b47_slack_link_a.sql", "utf8");
+  assert.match(sql, /if recent >= 10 then\n\s+raise exception 'Too many tries in the last hour/);
+  assert.match(sql, /grant execute on function public\.note_slack_link_lookup\(uuid\) to service_role;/);
+});
+
 // ---------------------------------------------------------------------------------------------------------
 // The Admin console's checklist
 

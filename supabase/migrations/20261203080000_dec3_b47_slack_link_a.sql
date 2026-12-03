@@ -264,6 +264,53 @@ revoke all on function public.cancel_slack_link_request(uuid) from public, anon,
 select public.alhc_revoke_anon_execute(array['cancel_slack_link_request(uuid)']);
 grant execute on function public.cancel_slack_link_request(uuid) to service_role;
 
+-- Each look-up of an email in Slack (users.lookupByEmail with the workspace's bot token) before a code is
+-- sent, counted per person: without a limit, anyone could test which addresses have a Slack account, and
+-- use up the workspace's look-up rate limit that real linking needs. No client access.
+create table if not exists public.slack_link_lookups (
+  id uuid primary key default gen_random_uuid(),
+  profile_id uuid not null references public.profiles (id),
+  created_at timestamptz not null default now()
+);
+
+create index if not exists slack_link_lookups_profile_idx on public.slack_link_lookups (profile_id, created_at);
+
+alter table public.slack_link_lookups enable row level security;
+revoke all on public.slack_link_lookups from anon, authenticated;
+select public.alhc_revoke_anon_grants(array['slack_link_lookups']);
+select public.alhc_revoke_client_truncate(array['slack_link_lookups']);
+
+comment on table public.slack_link_lookups is
+  'Dec 3 batch 47 (review F21): one row per email look-up in Slack when someone starts linking (10 an hour '
+  'per person, note_slack_link_lookup). No client access at all.';
+
+-- Counts one look-up for a person (service role, before the app asks Slack). Refuses past 10 in an hour.
+create or replace function public.note_slack_link_lookup(target_profile uuid)
+returns void
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  recent integer;
+begin
+  if target_profile is null or not public.profile_is_allowlisted(target_profile) then
+    raise exception 'That person isn''t in the workspace' using errcode = 'insufficient_privilege';
+  end if;
+  perform pg_advisory_xact_lock(hashtextextended('alhc.slack_link_lookup:' || target_profile::text, 0));
+  select count(*) into recent from public.slack_link_lookups l
+  where l.profile_id = target_profile and l.created_at > now() - interval '1 hour';
+  if recent >= 10 then
+    raise exception 'Too many tries in the last hour. Try again later.' using errcode = 'check_violation';
+  end if;
+  insert into public.slack_link_lookups (profile_id) values (target_profile);
+end;
+$$;
+
+revoke all on function public.note_slack_link_lookup(uuid) from public, anon, authenticated;
+select public.alhc_revoke_anon_execute(array['note_slack_link_lookup(uuid)']);
+grant execute on function public.note_slack_link_lookup(uuid) to service_role;
+
 -- The signed-in person types the code from Slack. Answers { status, ... } instead of raising for a wrong,
 -- expired, or used-up code, so the counted try stays counted:
 --   linked         { slack_user_id, display_name, linked_at }

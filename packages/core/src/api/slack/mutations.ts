@@ -149,6 +149,12 @@ export async function beginSlackLink(
   return result.data;
 }
 
+// Counts one email look-up in Slack for a person, before the adapter asks Slack (note_slack_link_lookup is
+// service role only; 10 an hour per person: past that it's refused, so nobody can test addresses at will).
+export async function noteSlackLinkLookup(adminCtx: ApiContext, profileId: string): Promise<void> {
+  check(await adminCtx.db.rpc("note_slack_link_lookup", { target_profile: id(profileId, "person") }));
+}
+
 export async function cancelSlackLinkRequest(adminCtx: ApiContext, requestId: string): Promise<void> {
   check(await adminCtx.db.rpc("cancel_slack_link_request", { request: id(requestId, "request") }));
 }
