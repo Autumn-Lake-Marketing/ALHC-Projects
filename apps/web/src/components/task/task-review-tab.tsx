@@ -64,6 +64,7 @@ import { RoleTag } from "./approval-track";
 import { requestApprovalAction } from "./approval-action";
 import { FeedbackSubtaskButton } from "./feedback-subtask";
 import type { ReviewFocus } from "./review-focus";
+import { useReviewEvents } from "./review-events";
 import { canAddSubtask } from "./task-subtasks";
 import { useOutsideRounds } from "./use-outside-rounds";
 import { VersionTimeline } from "./version-timeline";
@@ -132,6 +133,7 @@ export function TaskReviewTab({
 
   // Dec 3 batch 47: the team approvers' pins (saved with each decision), reloaded when a request is decided.
   const [teamPins, setTeamPins] = useState<TeamPin[]>([]);
+  const { version } = useReviewEvents(task.id);
   const decidedKey = teamRounds.map((r) => `${r.id}:${r.requests.map((q) => q.status).join(",")}`).join("|");
   useEffect(() => {
     if (!teamRounds.length) return;
