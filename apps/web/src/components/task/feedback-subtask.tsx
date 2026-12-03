@@ -30,6 +30,7 @@ export function FeedbackSubtaskButton({
   from,
   file = null,
   legacyTitle = null,
+  roundKey = null,
   className = "",
 }: {
   task: TaskDetail;
@@ -37,6 +38,9 @@ export function FeedbackSubtaskButton({
   from: string;
   file?: { id: string | null; name: string } | null;
   legacyTitle?: string | null;
+  // Batch 47 (note 9): the round the feedback was on ("team:<id>" / "outside:<id>"), so the subtask's file
+  // chip opens that round in this task's Review tab.
+  roundKey?: string | null;
   className?: string;
 }) {
   const [, run] = useServerAction();
@@ -58,7 +62,7 @@ export function FeedbackSubtaskButton({
     setMade(true);
     const asset = file?.id ? { id: file.id, name: file.name } : null;
     const origin = typeof window === "undefined" ? null : window.location.origin;
-    const notes = feedbackSubtaskNotes({ feedback, from, link: taskLink(task), asset, origin });
+    const notes = feedbackSubtaskNotes({ feedback, from, link: taskLink(task), asset, origin, roundKey });
     run(async () => {
       const result = await withPendingCreate(`subtasks:${task.id}`, title, () => createSubtaskFromFeedback(task.id, title, notes));
       if (result.error) setMade(false);

@@ -46,6 +46,7 @@ test("item 1: exactly the pane-only actions are screen-only", () => {
   // Batch 40 (item 1) adds four that are screen-only only when the browser says so (`screenOnly`).
   assert.deepEqual(screenOnly.sort(), [
     "addComment",
+    "changeTaskReminders", // batch 47: reminders show only in the pane's due date row
     "deleteComment",
     "editComment",
     "setFollowing",

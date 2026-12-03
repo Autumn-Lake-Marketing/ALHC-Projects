@@ -84,6 +84,7 @@ import {
 } from "./rule-shared";
 import { PlaceholderInput } from "./placeholder-input";
 import { vocabOptions } from "./rule-icons";
+import { ruleApproversCouldBeSeveral } from "@alhc/core/approval-summary";
 
 export function defaultsFor(type: ActionType): RuleAction {
   switch (type) {
@@ -362,16 +363,19 @@ function ApprovalSetupFields({
             onChange={(v) => onChange(v.length ? { ...action, approvers: v.slice(0, 10) } : omit(action, "approvers"))}
           />
         </ParamSlot>
-        <ParamSlot param="approval_mode">
-          <SmartPicker
-            id={`${prefix}-approval-mode`}
-            label="Who must approve"
-            value={str(action.approval_mode) || "any"}
-            options={APPROVAL_MODES.map((m) => ({ ...m }))}
-            onChange={(v) => onChange({ ...action, approval_mode: v })}
-            variant="chip"
-          />
-        </ParamSlot>
+        {/* Dec 3 batch 47 (note 2): how they decide only when it could be more than one person. */}
+        {ruleApproversCouldBeSeveral(action.approvers) ? (
+          <ParamSlot param="approval_mode">
+            <SmartPicker
+              id={`${prefix}-approval-mode`}
+              label="Who must approve"
+              value={str(action.approval_mode) || "any"}
+              options={APPROVAL_MODES.map((m) => ({ ...m }))}
+              onChange={(v) => onChange({ ...action, approval_mode: v })}
+              variant="chip"
+            />
+          </ParamSlot>
+        ) : null}
       </Row>
       <Row>
         <Word>Approval due</Word>

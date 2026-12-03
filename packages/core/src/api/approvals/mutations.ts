@@ -5,6 +5,7 @@ import type {
   ApprovalDecision,
   ApprovalFollowUpInput,
   ApprovalTaskSetupInput,
+  ApproverPinInput,
   ReviewPlanInput,
   SendForApprovalInput,
   SentForApproval,
@@ -53,6 +54,43 @@ export async function decideApproval(
       target_approval: id(approvalId),
       decision,
       decision_note: optionalText(note, 2000),
+    }),
+  );
+}
+
+// Dec 3 batch 47 (notes 5, 8): the team approver's one decision panel — the pins on the round's files and the
+// decision in one call (submit_approval_review saves the pins, then decides through decide_approval).
+export const MAX_APPROVER_PINS = 50;
+
+export async function submitApprovalReview(
+  ctx: ApiContext,
+  approvalId: string,
+  input: { decision: ApprovalDecision; note?: string | null; pins?: readonly ApproverPinInput[] },
+): Promise<void> {
+  if (!["approved", "changes_requested", "rejected"].includes(input.decision)) throw invalid("Unknown decision");
+  const pins = input.pins ?? [];
+  if (!Array.isArray(pins) || pins.length > MAX_APPROVER_PINS) throw invalid(`A decision can have up to ${MAX_APPROVER_PINS} pinned comments`);
+  if (pins.length && input.decision === "rejected") throw invalid("Reject with a note; pinned comments go with Approve or Request changes");
+  const unit = (v: unknown) => (v === null || v === undefined ? null : typeof v === "number" && v >= 0 && v <= 1 ? v : NaN);
+  const rows = pins.map((p, i) => {
+    const body = typeof p.body === "string" ? p.body.trim() : "";
+    if (!body) throw invalid(`Pin ${i + 1} has no comment yet`);
+    if (body.length > 1000) throw invalid(`Pin ${i + 1} is longer than 1,000 characters`);
+    const x = unit(p.x);
+    const y = unit(p.y);
+    const time = p.time === null || p.time === undefined ? null : typeof p.time === "number" && p.time >= 0 && p.time <= 86400 ? p.time : NaN;
+    const page = p.page === null || p.page === undefined ? null : Number.isInteger(p.page) && p.page >= 1 ? p.page : NaN;
+    if ([x, y, time, page].some((v) => Number.isNaN(v)) || (x === null) !== (y === null) || (x === null && time === null)) {
+      throw invalid(`Pin ${i + 1} isn’t on the file`);
+    }
+    return { attachment_id: id(p.attachmentId, "file"), page, x, y, time_seconds: time, body };
+  });
+  check(
+    await ctx.db.rpc("submit_approval_review", {
+      target_approval: id(approvalId),
+      decision: input.decision,
+      decision_note: optionalText(input.note ?? undefined, 2000),
+      pins: rows,
     }),
   );
 }

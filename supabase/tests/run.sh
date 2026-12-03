@@ -39,6 +39,13 @@ for manual in "$ROOT"/supabase/manual/*.sql; do
 done
 "${PSQL[@]}" -f "$ROOT/supabase/seed.sql"
 for test in "$ROOT"/supabase/tests/*_smoke.sql; do
+  # DB_TEST_ONLY='zz62_*' runs only matching suites (and the 00_ harness steps) — a quick loop
+  # while building one; CI and the full check run every suite.
+  if [ -n "${DB_TEST_ONLY:-}" ]; then
+    name="$(basename "$test")"
+    # shellcheck disable=SC2053
+    if [[ "$name" != 00_* && "$name" != $DB_TEST_ONLY ]]; then continue; fi
+  fi
   echo "running $(basename "$test")"
   "${PSQL[@]}" -f "$test"
 done

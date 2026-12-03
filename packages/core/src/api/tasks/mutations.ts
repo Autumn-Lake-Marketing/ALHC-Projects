@@ -2,6 +2,14 @@
 // projects, bulk edits, and subtasks). Every function takes the caller's ApiContext first, validates its
 // own input, writes only through ctx.db (RLS and the RPCs decide), and throws ApiError on any refusal; no
 // Next.js here.
+import {
+  isReminderChange,
+  parseReminders,
+  remindersProblem,
+  type ReminderChange,
+  type TaskReminder,
+  type TaskReminderInput,
+} from "../../task-reminders";
 import { ORDER_STEP } from "../core/constants";
 import type { ApiContext } from "../core/context";
 import { check, checkUpdated, nowIso } from "../core/db";
@@ -192,6 +200,48 @@ export async function setTaskRecurrence(ctx: ApiContext, taskId: string, rule: R
   checkUpdated(
     await supabase.from("tasks").update({ recurrence: recurrenceInput(rule) }).eq("id", id(taskId)).select("id"),
   );
+}
+
+// Dec 3 batch 47 (note 14): a task's whole list of reminders (set_task_reminders: invoker, Editors+ of the task).
+export async function setTaskReminders(
+  ctx: ApiContext,
+  taskId: string,
+  reminders: readonly TaskReminderInput[],
+): Promise<TaskReminder[]> {
+  if (!Array.isArray(reminders)) throw invalid("Send a list of reminders");
+  const list = reminders.map((r) => ({
+    offsetMinutes: Number(r?.offsetMinutes),
+    notifyFollowers: r?.notifyFollowers === true,
+  }));
+  const problem = remindersProblem(list);
+  if (problem) throw invalid(problem);
+  const result = await ctx.db.rpc("set_task_reminders", {
+    target_task: id(taskId, "task"),
+    reminders: list.map((r) => ({ offset_minutes: r.offsetMinutes, notify_followers: r.notifyFollowers })),
+  });
+  if (result.error?.code === "PGRST202") throw invalid("Reminders need this release’s database update");
+  check(result, "Only Editors and above can set reminders");
+  return parseReminders(result.data);
+}
+
+// One change to a task's reminders, applied in the database to the list as it is under the task's lock
+// (change_task_reminder: invoker, Editors+ of the task), so two changes at once from two tabs both survive
+// (review F13: never a stale whole list from the browser, nor a read here then a replace).
+export async function changeTaskReminders(ctx: ApiContext, taskId: string, change: ReminderChange): Promise<TaskReminder[]> {
+  if (!isReminderChange(change)) throw invalid("Send one reminder change");
+  if (change.kind !== "followers") {
+    const problem = remindersProblem([{ offsetMinutes: change.offsetMinutes, notifyFollowers: false }]);
+    if (problem) throw invalid(problem);
+  }
+  const result = await ctx.db.rpc("change_task_reminder", {
+    target_task: id(taskId, "task"),
+    change_op: change.kind,
+    ...(change.kind === "followers" ? {} : { change_offset: change.offsetMinutes }),
+    ...(change.kind === "remove" ? {} : { change_followers: change.notifyFollowers }),
+  });
+  if (result.error?.code === "PGRST202") throw invalid("Reminders need this release’s database update");
+  check(result, "Only Editors and above can set reminders");
+  return parseReminders(result.data);
 }
 
 export async function setTaskCompleted(ctx: ApiContext, taskId: string, completed: boolean): Promise<void> {

@@ -54,7 +54,7 @@ export function MyTasksChecklist({
   const patchesMemberId = useShellMemberId();
   useScreenPatches(MY_TASKS_PATCHES, patchesMemberId ? userTopic(patchesMemberId) : null);
   const [mode, setMode] = useState<CheckedMode>(checked);
-  const list = useChecklist(open, completed, mode, { today: serverToday, timeZone });
+  const list = useChecklist(open, completed, mode, { today: serverToday, timeZone, serverCopy: loadedAt ?? serverOpen });
   const today = list.today;
   const openTaskId = useOpenTaskId();
   const [awaitingOpen, setAwaitingOpen] = useState(true);

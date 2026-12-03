@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useOptimistic, useState, useSyncExternalStore } from "react";
-import { CalendarDays, Clock, Repeat, X } from "lucide-react";
+import { Bell, CalendarDays, Clock, Repeat, X } from "lucide-react";
 import { Popover } from "@/components/popover";
 import { useServerAction } from "@/components/toast";
 import { updateTask } from "@/lib/actions/tasks";
@@ -12,6 +12,7 @@ import { describeRecurrence } from "@alhc/core/recurrence";
 import { useDependencyShift } from "./dependency-shift";
 import { DateRangePicker, TimeInput, type DateRange } from "./date-picker";
 import { TaskRecurrence } from "./task-recurrence";
+import { TaskReminders } from "./task-reminders";
 import { recordTaskEdits } from "./task-edits";
 
 const subscribe = () => () => {};
@@ -148,6 +149,12 @@ export function TaskDueDate({ task, canEdit }: { task: TaskDetail; canEdit: bool
           <span className="sr-only">, repeats {describeRecurrence(task.recurrence).toLowerCase()}</span>
         </span>
       ) : null}
+      {task.reminders?.length ? (
+        <span className="inline-flex shrink-0 items-center text-zinc-400" title={`Reminders: ${task.reminders.length}`}>
+          <Bell className="size-3.5" aria-hidden />
+          <span className="sr-only">, {task.reminders.length === 1 ? "1 reminder" : `${task.reminders.length} reminders`}</span>
+        </span>
+      ) : null}
     </>
   );
 
@@ -183,6 +190,7 @@ export function TaskDueDate({ task, canEdit }: { task: TaskDetail; canEdit: bool
               onChange={(kind, hhmm) => saveTime(kind, hhmm)}
             />
             <TaskRecurrence key={repeatsOpen ? "open" : "closed"} task={task} defaultOpen={repeatsOpen} />
+            <TaskReminders task={task} />
           </DateRangePicker>
         )}
       </Popover>

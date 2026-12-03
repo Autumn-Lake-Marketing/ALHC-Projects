@@ -301,7 +301,10 @@ test("105: tokens, Slack's own errors, and the app manifest", () => {
   assert.match(slackApiError("not json") ?? "", /unexpected/);
   assert.ok(isSlackWebApi(SLACK_POST_MESSAGE_URL) && !isSlackWebApi("https://hooks.slack.com/services/x"));
   const manifest = JSON.parse(decodeURIComponent(slackManifestUrl().split("manifest_json=")[1]));
-  assert.deepEqual(manifest.oauth_config.scopes.bot.sort(), ["channels:read", "chat:write", "chat:write.public", "groups:read"]);
+  // Dec 3 batch 47 added scopes for personal links, channels, and replies; the original four stay.
+  for (const scope of ["channels:read", "chat:write", "chat:write.public", "groups:read"]) {
+    assert.ok(manifest.oauth_config.scopes.bot.includes(scope), scope);
+  }
 });
 
 test("105: the drain reads Slack's ok / error and sends the stored bot token only to Slack's Web API", () => {

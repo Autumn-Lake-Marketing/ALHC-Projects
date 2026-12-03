@@ -68,3 +68,13 @@ COOKIE=/tmp/alhc-api/cookie ALHC_DB_TRACE=/tmp/alhc-db-trace.jsonl node scripts/
 PLAYWRIGHT_CORE=/path/to/playwright-core COOKIE=/tmp/alhc-api/cookie LIST_VIEW=<seed List view id> BOARD_VIEW=<seed Board view id> \
   node scripts/perf/nav-timing.mjs http://localhost:3000 after 6 > nav-after.json
 ```
+
+## PDF preview timings (Dec 3 notes, batch 47, note 17)
+
+`pdf-preview-timing.mjs` bundles the Files preview (`FilePreviewOverlay` + `ReviewViewer`) from a git ref and from the working tree and times, in headless Chrome against local stand-ins for the app route and Storage, how long a PDF's first-page picture and page 1 take (see the header of the script and docs/PERF-AUDIT.md). Needs Chrome and playwright-core:
+
+```bash
+PLAYWRIGHT_CORE=/path/to/playwright-core node scripts/perf/pdf-preview-timing.mjs --rounds 3 --only after > pdf-after.json
+PLAYWRIGHT_CORE=/path/to/playwright-core node scripts/perf/pdf-preview-timing.mjs --rounds 3 --only before --no-moves > pdf-before.json
+# PDF_PERF_FILE=<index> times one file only; --no-moves skips the → / ← part (the before code can run Chrome out of memory there)
+```

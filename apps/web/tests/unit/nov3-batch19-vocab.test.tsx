@@ -106,7 +106,7 @@ test("Set task type → Approval carries the approval's setup (note 145)", () =>
   const step = {
     type: "set_task_type" as const,
     kind: "approval",
-    approvers: ["p-dana"],
+    approvers: ["p-dana", "p-me"],
     approval_mode: "all",
     approval_due_days: 3,
     approval_business_days: true,
@@ -119,7 +119,14 @@ test("Set task type → Approval carries the approval's setup (note 145)", () =>
   assert.deepEqual(stepProblems({ type: "set_task_type", kind: "approval", after_approval: "move_section" }, action), ["Choose the section it moves to"]);
   assert.equal(
     describeAction(step, ctx),
-    "make it an approval (approved by Dana, everyone must approve, due in 3 business days, then move it to Approved, no reminders, Avi does the work)",
+    "make it an approval (approved by Dana and Avi, everyone must approve, due in 3 business days, then move it to Approved, no reminders, Avi does the work)",
+  );
+  // Dec 3 batch 47 (note 2): with one approver, how they decide isn't said or offered.
+  const single = { ...step, approvers: ["p-dana"] };
+  assert.doesNotMatch(describeAction(single, ctx), /everyone must approve/);
+  assert.doesNotMatch(
+    renderToStaticMarkup(<ActionFields projectId="p" prefix="a" action={single} ctx={ctx} onChange={() => {}} part="block" />),
+    /data-param="approval_mode"/,
   );
   assert.equal(describeAction({ type: "set_task_type", kind: "approval" }, ctx), "make it an approval");
   const html = renderToStaticMarkup(<ActionFields projectId="p" prefix="a" action={step} ctx={ctx} onChange={() => {}} part="block" />);

@@ -5,6 +5,9 @@ import { ReadOnlyNotice } from "@/components/project/project-access";
 import { getProject, getProjectIntegrations, getProjectRole } from "@/lib/data";
 import { hasRole } from "@alhc/core/roles";
 import { loadSlackSettings } from "@/lib/actions/slack";
+import { ProjectSlackChannelSetting } from "@/components/project/slack-channel-setting";
+import { loadProjectSlackChannel } from "@alhc/core/api/slack-channels/queries";
+import { renderContext } from "@/lib/server/context";
 
 export async function generateMetadata({
   params,
@@ -31,7 +34,26 @@ export default async function ProjectIntegrationsPage({
     );
   }
 
-  const [settings, slack] = await Promise.all([getProjectIntegrations(projectId), loadSlackSettings()]);
+  const [settings, slack, channel] = await Promise.all([
+    getProjectIntegrations(projectId),
+    loadSlackSettings(),
+    renderContext().then((ctx) => loadProjectSlackChannel(ctx, projectId)),
+  ]);
   if (!settings) notFound();
-  return <IntegrationsSettings projectId={projectId} initial={settings} slack={slack} />;
+  return (
+    <IntegrationsSettings
+      projectId={projectId}
+      initial={settings}
+      slack={slack}
+      projectChannel={
+        <ProjectSlackChannelSetting
+          projectId={projectId}
+          projectName={project.name}
+          projectVisibility={project.visibility ?? null}
+          slack={slack}
+          initial={channel}
+        />
+      }
+    />
+  );
 }

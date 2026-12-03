@@ -19,6 +19,9 @@ export type FeedbackItem = {
 
 const MARKS = "✓✔✗✘✕×";
 const MARK_LINE = new RegExp(`^\\s*([${MARKS}])\\s+`);
+// The "…and 3 more pins" / "…and 2 more files" line approverPanelNote() adds when the file lines don't fit
+// (batch 47 review): part of the file list, never a file's text or the overall note.
+const MORE_LINE = /^\s*(?:…|\.\.\.)and \d+ more (?:pin|file)s?\s*$/;
 
 export type ParsedDecisionNote = { files: { name: string; approved: boolean; text: string }[]; overall: string };
 
@@ -29,8 +32,13 @@ export function parseDecisionNote(note: string, fileNames: readonly string[] = [
   const files: ParsedDecisionNote["files"] = [];
   const names = [...fileNames].sort((a, b) => b.length - a.length);
   let i = 0;
+  let listed = false;
   for (; i < lines.length; i++) {
     const line = lines[i];
+    if (MORE_LINE.test(line)) {
+      listed = true;
+      continue;
+    }
     const mark = MARK_LINE.exec(line);
     if (!mark) {
       // A file's note that ran over several lines; a blank line (or a line before any file) ends the list.
@@ -47,7 +55,7 @@ export function parseDecisionNote(note: string, fileNames: readonly string[] = [
     const approved = "✓✔".includes(mark[1]);
     files.push({ name: rest.slice(0, cut).trim(), approved, text: rest.slice(cut + 1).trim() });
   }
-  const overall = (files.length ? lines.slice(i) : lines).join("\n").trim();
+  const overall = (files.length || listed ? lines.slice(i) : lines).join("\n").trim();
   return { files, overall };
 }
 
