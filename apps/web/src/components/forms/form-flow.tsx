@@ -8,8 +8,10 @@
 // path.
 
 import { createContext, useContext, useEffect, useId, useRef, useState, type ReactNode } from "react";
-import { Check, CircleAlert, CornerDownRight, Ellipsis, GitFork, Pencil, Plus, Split, Trash2 } from "lucide-react";
+import { Check, CircleAlert, Ellipsis, GitFork, Pencil, Plus, Split, Trash2 } from "lucide-react";
 import { Popover } from "@/components/popover";
+import { FlowFork } from "@/components/forms/flow-fork";
+import { forkCaption } from "@alhc/core/form-fork";
 import {
   MAX_PATHS,
   MAX_PATH_NAME,
@@ -110,6 +112,8 @@ export type FlowContext = {
   askDeletePath: (source: FormQuestion, path: FormPath) => void;
   // The question being dragged and what moves with it (drawn faded).
   isMoving: (questionId: string) => boolean;
+  // The open question card (its path's column gets more room in the fork).
+  openId: string | null;
 };
 
 const Ctx = createContext<FlowContext | null>(null);
@@ -148,33 +152,43 @@ function FlowItem({ node, container, nextSiblingId }: { node: FlowNode; containe
   );
 }
 
-// The branch line: the split question's paths, "+ Add path", and where they meet.
+// The split question's paths as a fork (flow-fork.tsx, batch 47): one column per path side by side, "+ Add
+// path", and where they meet; stacked on a branch line when the editing side is narrow.
 function PathBlocks({ node }: { node: FlowNode }) {
+  const ctx = useFlow();
   const source = node.question;
   const blocks = node.blocks ?? [];
   const leftover = leftoverOptionIds(source);
   const unassigned = leftover.length && !otherwisePath(source) ? leftover : [];
   return (
-    <div className="ml-3" data-paths-of={source.id}>
-      <div className="relative flex flex-col gap-2 border-l-2 border-zinc-300 pb-1 pl-4 pt-2">
-        {blocks.map((block) => (
-          <PathBlock key={block.path.id} block={block} source={source} depth={node.depth} count={blocks.length} />
-        ))}
-        {unassigned.length ? (
-          <p className="text-xs text-zinc-500">
-            {answerList(source, unassigned)} {unassigned.length === 1 ? "isn’t" : "aren’t"} on a path: picking{" "}
-            {unassigned.length === 1 ? "it" : "one"} shows none of them.
-          </p>
-        ) : null}
-        <AddPathButton source={source} />
-      </div>
-      <p className="flex items-center gap-1.5 pl-0.5 pt-1 text-2xs font-medium text-zinc-500" data-paths-meet="">
-        <CornerDownRight className="size-3.5 text-zinc-400" aria-hidden />
-        Paths meet here
-        <span className="sr-only">: the questions below show whichever path was taken</span>
-      </p>
+    <div data-paths-of={source.id}>
+      <FlowFork
+        forkId={source.id}
+        forkLabel={forkCaption(source)}
+        stripLabel={`Paths of “${source.label.trim() || "the question above"}”`}
+        columns={blocks.map((block) => ({
+          key: block.path.id,
+          content: <PathBlock block={block} source={source} depth={node.depth} count={blocks.length} />,
+          wide: ctx.openId !== null && nodesHold(block.nodes, ctx.openId),
+        }))}
+        after={
+          <>
+            {unassigned.length ? (
+              <p className="text-xs text-zinc-500">
+                {answerList(source, unassigned)} {unassigned.length === 1 ? "isn’t" : "aren’t"} on a path: picking{" "}
+                {unassigned.length === 1 ? "it" : "one"} shows none of them.
+              </p>
+            ) : null}
+            <AddPathButton source={source} />
+          </>
+        }
+      />
     </div>
   );
+}
+
+function nodesHold(nodes: FlowNode[], id: string): boolean {
+  return nodes.some((n) => n.question.id === id || (n.blocks ?? []).some((b) => nodesHold(b.nodes, id)));
 }
 
 function answerList(source: FormQuestion, ids: string[]): string {
@@ -196,8 +210,6 @@ function PathBlock({ block, source, depth, count }: { block: FlowBlock; source: 
       data-path={block.path.id}
       className={`relative rounded-lg border border-l-4 ${color.block} ${color.edge} px-2 pb-2 pt-1.5 ${problem ? "ring-1 ring-red-300" : ""}`}
     >
-      {/* The tick from the branch line to the block. */}
-      <span aria-hidden className="pointer-events-none absolute -left-[1.15rem] top-4 h-0.5 w-4 bg-zinc-300" />
       <header className="flex min-h-7 items-center gap-2">
         <span aria-hidden className={`size-2.5 shrink-0 rounded-full ${color.dot}`} />
         <h4 id={headingId} className={`min-w-0 truncate text-xs font-semibold ${color.text}`}>
