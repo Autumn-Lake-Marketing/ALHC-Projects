@@ -97,10 +97,6 @@ export async function withdrawApproval(taskId: string): Promise<ActionResult> {
   return run((ctx) => approvalsApi.withdrawApproval(ctx, taskId));
 }
 
-export async function acknowledgeApproval(taskId: string): Promise<ActionResult> {
-  return run((ctx) => approvalsApi.acknowledgeApproval(ctx, taskId));
-}
-
 export async function handOffApproval(taskId: string, newApproverId: string, note: string): Promise<ActionResult> {
   return run((ctx) => approvalsApi.handOffApproval(ctx, taskId, newApproverId, note));
 }

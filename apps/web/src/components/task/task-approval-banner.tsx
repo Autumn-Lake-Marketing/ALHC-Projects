@@ -13,7 +13,6 @@ import {
   MessageSquareText,
   PanelsTopLeft,
   Paperclip,
-  Pause,
   Send,
   ThumbsUp,
   UserRound,
@@ -31,7 +30,6 @@ import { useApprovalActionListener } from "./approval-action";
 import { Timestamp } from "@/components/timestamp";
 import { useNotify, useServerAction } from "@/components/toast";
 import {
-  acknowledgeApproval,
   decideApproval,
   handOffApproval,
   setTaskApprovers,
@@ -58,14 +56,18 @@ import { externallyApproved, isTwoStageApproval, reviewsInParallel } from "@alhc
 import { RoleTag } from "./approval-track";
 import { outsideBelongsToRound } from "@alhc/core/approval-track";
 import { APPROVAL_SETUP_UNFINISHED } from "@alhc/core/approval-setup";
+import { DECIDE_MODE_LABELS, showDecideMode, teamInfoRows } from "@alhc/core/approval-summary";
+import { InfoHint, InfoRows } from "@/components/info-hint";
 
 // Oct 27 notes (batch 6, items 45 / 45b): the approval panel of an approval task's pane (Nov 4 notes,
 // batch 27, 161: feedback as pills; Nov 18 notes, batch 44, item 2: a small status heading under the
 // name, and the approval itself as its own section between the description and the subtasks).
 // The assignee does the work and sends it with "Ready for approval"; the task's approvers (separate
 // from the assignee) Approve / Request changes / Reject. Request changes and Reject send it back to the
-// assignee, paused until they mark the feedback (or rejection) received. Only Approve without "More
-// steps" completes the task. Editors+ choose the approvers, how they decide, and the approval due date
+// assignee, who uploads a new version and sends it again (Dec 3 batch 47, note 11: no "Feedback received"
+// step). Only Approve without "More steps" completes the task. Dec 3 batch 47 (note 1): the block says one
+// short status line (its pill); how they decide, the due date, what happens when it's approved, and the
+// reminders are behind its small (i). Editors+ choose the approvers, how they decide, and the approval due date
 // (while a request is pending only project Owners / Admins change who approves: "Reassign"; an approver
 // can hand their decision off instead). The database decides who may do what; this only draws it.
 
@@ -86,7 +88,7 @@ export function decisionSubmitLabel(decision: Decision, note: string): string {
   return decisionNoteRule(decision) === "recommended" && !note.trim() ? `${base} without a note` : base;
 }
 
-export const APPROVAL_MODE_LABELS = { any: "Any one can approve", all: "Everyone must approve" } as const;
+export const APPROVAL_MODE_LABELS = DECIDE_MODE_LABELS;
 
 const ROUND_STATUS_LABELS: Record<ApprovalRound["status"], string> = {
   pending: "Pending",
@@ -134,7 +136,7 @@ export function approvedOutcome(round: Pick<ApprovalRound, "afterApproval" | "mo
   return "More steps to go.";
 }
 
-// Who acts for the task's side (send, withdraw, mark feedback received): the assignee (Commenter+) or an
+// Who acts for the task's side (send, withdraw): the assignee (Commenter+) or an
 // Editor (approval_can_act).
 export function canActOnApproval(task: Pick<TaskDetail, "viewerRole" | "assigneeId">, memberId: string): boolean {
   const perms = taskPermissions(task);
@@ -248,12 +250,11 @@ export function ApprovalStatusHeading({ task, profiles }: { task: TaskDetail; pr
       className={`mt-1.5 inline-flex max-w-full items-center gap-2 rounded-full py-0.5 pr-2.5 pl-1 text-xs font-medium ring-1 ring-inset transition-colors hover:brightness-95 ${APPROVAL_PILL[status]}`}
     >
       <span className="inline-flex size-5 shrink-0 items-center justify-center rounded-full bg-white/80">
-        {info.paused ? <Pause className="size-3" aria-hidden /> : <ThumbsUp className={`size-3 ${APPROVAL_ICON[status]}`} aria-hidden />}
+        <ThumbsUp className={`size-3 ${APPROVAL_ICON[status]}`} aria-hidden />
       </span>
       <span className="truncate">
         {approvalHeadingText(info)}
         {latest && status !== "not_sent" ? <span className="font-normal opacity-75"> · Round {latest.number}</span> : null}
-        {info.paused ? <span className="font-normal opacity-75"> · Paused</span> : null}
       </span>
       {shown.length ? (
         <span className="flex shrink-0 -space-x-1" aria-label={`${names.length === 1 ? "Approver" : "Approvers"}: ${joinNames(names)}`}>
@@ -356,7 +357,6 @@ function ApprovalPanel({
   const assigneeName = task.assigneeId ? nameOf(task.assigneeId) : "the assignee";
 
   const status = info.status;
-  const paused = info.paused;
   const latest = info.rounds[0] ?? null;
   const roundOpen = status === "pending" && latest?.status === "pending";
   const canAct = canActOnApproval(task, memberId);
@@ -396,7 +396,7 @@ function ApprovalPanel({
     canAct &&
     !completed &&
     !outsideStillReviewing &&
-    (status === "not_sent" || ((status === "changes_requested" || status === "rejected") && !paused) || status === "approved");
+    (status === "not_sent" || status === "changes_requested" || status === "rejected" || status === "approved");
 
   function reveal() {
     const section = sectionRef.current;
@@ -424,8 +424,6 @@ function ApprovalPanel({
       }
       if (canSend && settings.approverIds.length > 0) {
         setSending(true);
-      } else if (paused) {
-        notify(`Mark the ${status === "rejected" ? "rejection" : "feedback"} received first, then send it again`);
       } else if (settings.approverIds.length === 0) {
         if (canChangeApprovers && !completed) setSettingUp(true);
         else notify("Nobody approves this yet. Ask an Editor to choose the approvers.");
@@ -478,11 +476,9 @@ function ApprovalPanel({
     headline = `Waiting on ${joined} to approve.`;
   } else if (status === "changes_requested" || status === "rejected") {
     const verb = status === "rejected" ? "rejected this" : "requested changes";
-    const what = status === "rejected" ? "rejection" : "feedback";
     const who = nameOf(decider, true);
-    headline = paused
-      ? `${who} ${verb}. Paused until ${task.assigneeId === memberId ? "you mark" : `${assigneeName} marks`} the ${what} received.`
-      : `${who} ${verb}. Back with ${task.assigneeId === memberId ? "you" : assigneeName}: send it again with Ready for approval.`;
+    // Dec 3 batch 47 (note 11): straight back to the assignee — no "mark it received" step.
+    headline = `${who} ${verb}. Back with ${task.assigneeId === memberId ? "you" : assigneeName}: upload a new version and send round ${(latest?.number ?? 0) + 1}.`;
   } else {
     const approvedBy = (latest?.requests ?? []).filter((r) => r.status === "approved").map((r) => nameOf(r.approverId));
     // Note 183: a two-stage task stays open after the internal approval (no follow-up runs).
@@ -568,18 +564,6 @@ function ApprovalPanel({
         </button>
       </div>
     );
-  } else if (paused && canAct) {
-    action = (
-      <button
-        type="button"
-        disabled={pending}
-        onClick={() => run(() => acknowledgeApproval(task.id), () => applyInfo({ type: "acknowledge", at: nowIso() }))}
-        className={`btn-primary ${small}`}
-      >
-        <Check className="size-3.5" aria-hidden />
-        {status === "rejected" ? "Rejection received" : "Feedback received"}
-      </button>
-    );
   } else if (approvers.length === 0 && canChangeApprovers && !completed) {
     action = (
       <button type="button" data-approval-finish-setup="" onClick={() => setSettingUp(true)} className={`btn-primary ${small}`}>
@@ -596,12 +580,16 @@ function ApprovalPanel({
         className={`${status === "approved" ? "btn-secondary" : "btn-primary"} ${small}`}
       >
         <Send className="size-3.5" aria-hidden />
-        {status === "approved" ? "Send for approval again" : "Ready for approval"}
+        {status === "approved"
+          ? "Send for approval again"
+          : status === "changes_requested" || status === "rejected"
+            ? "Upload new version"
+            : "Ready for approval"}
       </button>
     );
   }
 
-  // Nov 24 batch 45: what happens when it's approved, in the block's meta line.
+  // What happens when it's approved (the open / approved round's, else the setup's): behind the (i).
   const followUpRound = latest && (latest.status === "pending" || latest.status === "approved") ? latest : null;
   const followUpAfter = followUpRound?.afterApproval ?? info.followUp?.afterApproval ?? "complete";
   const followUpSection =
@@ -609,14 +597,21 @@ function ApprovalPanel({
     (info.followUp?.sectionId
       ? (task.memberships.flatMap((m) => m.sections).find((sec) => sec.id === info.followUp?.sectionId)?.name ?? null)
       : null);
-  const followUpText =
-    followUpAfter === "move_section" ? `move to ${followUpSection ?? "the chosen section"}` : followUpAfter === "notify" ? "tell the assignee" : "complete the task";
   const outsideName = externalReviewer ? (externalReviewer.name?.trim().split(/\s+/)[0] ?? externalReviewer.email) : null;
-  const followUpWhen = outsideName
-    ? `When the team and ${outsideName} approve`
-    : settings.mode === "all" && settings.approverIds.length > 1
-      ? "When everyone’s approved"
-      : "When it’s approved";
+  // Dec 3 batch 47 (note 1): the details behind the (i); "How they decide" only with 2+ approvers (note 2).
+  const infoRows = teamInfoRows({
+    approverCount: settings.approverIds.length,
+    mode: settings.mode,
+    dueLabel: settings.dueOn ? formatDueDate(settings.dueOn) : null,
+    overdue: dueOverdue,
+    after: followUpAfter,
+    sectionName: followUpSection,
+    outsideName,
+    parallel: Boolean(outsideName) && reviewsInParallel(task),
+    round: latest?.number ?? null,
+    remindersOn: info.followUp?.reminders !== false,
+    roundOpen,
+  });
   const myTurn = Boolean(myRequest);
   const waitingNames = roundOpen
     ? (latest?.requests ?? []).filter((r) => r.status === "pending").map((r) => nameOf(r.approverId, true))
@@ -624,16 +619,16 @@ function ApprovalPanel({
   const badge: { text: string; tone: "blue" | "green" | "amber" | "red" | "grey"; icon: "clock" | "check" | "back" | "x" | "dot" } =
     status === "pending"
       ? {
-          text: `${myTurn ? "Waiting on you" : `Waiting on ${waitingNames.length ? joinNames(waitingNames) : joinNames(approverNames)}`}${settings.dueOn ? ` · due ${formatDueDate(settings.dueOn)}` : ""}`,
+          text: `${myTurn ? "Waiting on you" : `Waiting on ${waitingNames.length ? joinNames(waitingNames) : joinNames(approverNames)}`}${settings.dueOn ? ` · ${dueOverdue ? "overdue" : "due"} ${formatDueDate(settings.dueOn)}` : ""}`,
           tone: "blue",
           icon: "clock",
         }
       : status === "approved"
         ? { text: latest?.decidedAt ? `Approved ${formatDueDate(latest.decidedAt.slice(0, 10))}` : "Approved", tone: "green", icon: "check" }
         : status === "changes_requested"
-          ? { text: paused ? "Changes requested · paused" : "Changes requested", tone: "amber", icon: "back" }
+          ? { text: "Changes requested", tone: "amber", icon: "back" }
           : status === "rejected"
-            ? { text: paused ? "Rejected · paused" : "Rejected", tone: "red", icon: "x" }
+            ? { text: "Rejected", tone: "red", icon: "x" }
             : latest?.closedReason === "outside_changes"
               ? { text: "Round ended", tone: "grey", icon: "back" }
               : { text: settings.approverIds.length ? "Not sent yet" : "Setup not finished", tone: "grey", icon: "dot" };
@@ -656,18 +651,22 @@ function ApprovalPanel({
       data-approval-section=""
       data-review-block="team"
       data-approval-status={status}
-      data-approval-paused={paused ? "true" : undefined}
     >
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2" data-approval-header="">
         <h3 id={headingId} className="m-0 flex items-center">
           <RoleTag role="team" />
         </h3>
-        <span
-          className={`inline-flex max-w-full items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-medium whitespace-nowrap ${BADGE_CLASS[badge.tone]}`}
-          data-approval-pill=""
-        >
-          {paused ? <Pause className="size-3 shrink-0" aria-hidden /> : <BadgeIcon className="size-3 shrink-0" aria-hidden />}
-          <span className="truncate">{badge.text}</span>
+        <span className="flex min-w-0 max-w-full items-center gap-1">
+          <span
+            className={`inline-flex min-w-0 max-w-full items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-medium whitespace-nowrap ${BADGE_CLASS[badge.tone]}`}
+            data-approval-pill=""
+          >
+            <BadgeIcon className="size-3 shrink-0" aria-hidden />
+            <span className="truncate">{badge.text}</span>
+          </span>
+          <InfoHint label="Approval details">
+            <InfoRows rows={infoRows} />
+          </InfoHint>
         </span>
       </div>
 
@@ -696,16 +695,7 @@ function ApprovalPanel({
         {approverPicker}
       </div>
 
-      <p className="mt-1.5 text-xs leading-[17px] text-zinc-600" data-approval-meta="">
-        {APPROVAL_MODE_LABELS[settings.mode]}
-        {settings.dueOn ? <> · Approval due <span className={dueOverdue ? "font-medium text-red-700" : ""}>{formatDueDate(settings.dueOn)}{dueOverdue ? " (overdue)" : ""}</span></> : null}
-        {settings.approverIds.length ? (
-          <>
-            {" "}· {followUpWhen}: <b className="font-medium text-zinc-800">{followUpText}</b>
-          </>
-        ) : null}
-      </p>
-      {status !== "pending" || paused ? (
+      {status !== "pending" ? (
         <p className="mt-1 text-xs text-zinc-600" data-approval-headline="">
           {headline}
         </p>
@@ -714,11 +704,6 @@ function ApprovalPanel({
           {headline}
         </p>
       )}
-      {paused && !canAct ? (
-        <p className="mt-1 text-xs text-zinc-500">
-          Waiting on {assigneeName} to mark the {status === "rejected" ? "rejection" : "feedback"} received.
-        </p>
-      ) : null}
 
       {action || canDecide || canWithdraw || onOpenReviewTab ? (
         <div className="mt-2.5 flex flex-wrap items-center gap-1.5" data-approval-row="">
@@ -826,7 +811,7 @@ function ApprovalPanel({
             </div>
           </dd>
 
-          {settings.approverIds.length > 1 || canChangeMode ? (
+          {showDecideMode(settings.approverIds.length) ? (
             <>
               <dt className={PANE_LABEL}>Who decides</dt>
               <dd className="min-w-0">
@@ -1067,11 +1052,14 @@ function RoundContent({
   task,
   nameOf,
   label,
+  showOutcome = false,
 }: {
   round: ApprovalRound;
   task: TaskDetail;
   nameOf: (id: string | null | undefined, you?: boolean) => string;
   label?: string;
+  // Dec 3 batch 47 (note 1): "On approval: …" only in History (the open round's is behind the (i)).
+  showOutcome?: boolean;
 }) {
   const files = round.attachmentIds.map((id) => ({ id, name: task.attachments.find((a) => a.id === id)?.fileName ?? null }));
   return (
@@ -1105,7 +1093,7 @@ function RoundContent({
           )}
         </ul>
       ) : null}
-      {round.moreSteps ? (
+      {showOutcome && round.moreSteps ? (
         <p className="mt-1.5 text-2xs text-zinc-500">
           On approval:{" "}
           {round.afterApproval === "move_section"
@@ -1139,7 +1127,7 @@ function ApprovalHistory({
             <p className="font-medium text-zinc-900">
               Round {round.number} · {ROUND_STATUS_LABELS[round.status]}
             </p>
-            <RoundContent round={round} task={task} nameOf={nameOf} />
+            <RoundContent round={round} task={task} nameOf={nameOf} showOutcome />
             <ul className="mt-1.5 space-y-1">
               {round.requests.map((r) => (
                 <li key={r.id} className="text-xs text-zinc-700">
@@ -1165,11 +1153,6 @@ function ApprovalHistory({
             {round.withdrawnAt ? (
               <p className="mt-1 text-xs text-zinc-500">
                 Withdrawn · <Timestamp iso={round.withdrawnAt} />
-              </p>
-            ) : null}
-            {round.acknowledgedAt ? (
-              <p className="mt-1 text-xs text-zinc-500">
-                {round.status === "rejected" ? "Rejection" : "Feedback"} marked received · <Timestamp iso={round.acknowledgedAt} />
               </p>
             ) : null}
           </li>

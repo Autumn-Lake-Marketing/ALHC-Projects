@@ -54,6 +54,7 @@ import { SCROLL_AREA } from "@/components/shell/shell-frame";
 import { MentionTextarea } from "./mention-textarea";
 import { TaskTitleText, titleHasChips, usePeopleDirectory } from "./title-text";
 import { titleAssetsFor } from "@alhc/core/title-assets";
+import { DECIDE_MODE_LABELS, showDecideMode } from "@alhc/core/approval-summary";
 
 export function TaskDetailPanel({
   task,
@@ -233,8 +234,8 @@ export function TaskDetailPanel({
                 ? "Approved · an approver completes it"
                 : "Approved · the approver completes it"}
           </button>
-        ) : completeMode === "ready" && canActOnApproval(task, memberId) && !task.approval?.paused ? (
-          // Nov 4 notes (batch 27, 161): not while paused — the Approval row's "Feedback received" comes first.
+        ) : completeMode === "ready" && canActOnApproval(task, memberId) ? (
+          // Dec 3 batch 47 (note 11): after changes too — there's no "Feedback received" step before sending.
           <button
             type="button"
             data-complete-mode="ready"
@@ -594,7 +595,8 @@ function PaneBody({
         : "Completes the task automatically";
   })();
   const extras = {
-    modeLabel: info ? (info.mode === "all" ? "Everyone must approve" : "Any one can approve") : null,
+    // Dec 3 batch 47 (note 2): "how they decide" only means something with two or more approvers.
+    modeLabel: info && showDecideMode(info.approverIds.length) ? DECIDE_MODE_LABELS[info.mode] : null,
     afterLabel,
     jumpLabel: (step: TrackStep) => {
       if (step.role === "team") {
