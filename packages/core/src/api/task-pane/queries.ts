@@ -1,5 +1,6 @@
 // Big move 1: the task-pane area's reads. Every function takes the caller's ApiContext first and reads only
 // through ctx.db (RLS decides); no Next.js here.
+import { parseReminders, type TaskReminder } from "../../task-reminders";
 import { getViewer } from "../auth/queries";
 import { COMMENT_PAGE_SIZE, type CommentPage, olderCursor, parseCommentPage } from "../comments/model";
 import {
@@ -457,6 +458,7 @@ export const getTaskDetail = read(async (ctx: ApiContext, taskId: string): Promi
     pinnedComments: await withRuleProjects(supabase, pins.pinned, automationActivity.ruleProjects),
     ruleRuns: automationActivity.runs,
     emailActivity: automationActivity.email,
+    reminders: pane ? parseReminders(pane.reminders) : await loadTaskReminders(supabase, taskId),
     // The description's # links too (Nov 3 notes, batch 18, 133).
     commentRefs: await loadCommentRefs(supabase, [...[...taskComments, ...pins.pinned].map((c) => c.body), task.notes ?? ""]),
     commentTotal,
@@ -821,13 +823,15 @@ const ROUND_STATUSES = new Set(["pending", "approved", "changes_requested", "rej
 // An approval task's approvers, settings, state, and rounds (each with its requests). Null on a database
 // without approval rounds.
 async function loadApprovalInfo(supabase: Db, taskId: string): Promise<TaskApprovalInfo | null> {
-  const [approvers, settings, rounds, requests, state, followUp] = await Promise.all([
+  const [approvers, settings, rounds, requests, state, followUp, changeable] = await Promise.all([
     supabase.from("task_approvers").select("profile_id, created_at").eq("task_id", taskId).is("deleted_at", null).order("created_at"),
     supabase.from("task_approval_settings").select("mode, due_on").eq("task_id", taskId).maybeSingle(),
     supabase.from("approval_rounds").select("*").eq("task_id", taskId).order("round_number", { ascending: false }),
     supabase.from("approval_requests").select("*").eq("task_id", taskId).not("round_id", "is", null).is("deleted_at", null).order("created_at"),
     supabase.rpc("task_approval_state", { target_task: taskId }),
-    supabase.from("task_approval_settings").select("after_approval, after_section_id, reminders").eq("task_id", taskId).maybeSingle(),
+    supabase.from("task_approval_settings").select("after_approval, after_section_id, reminders, followup_set_by").eq("task_id", taskId).maybeSingle(),
+    // Dec 3 batch 47 (note 4): may the viewer change the outcome? An error reads as no.
+    supabase.rpc("approval_followup_changeable", { target_task: taskId }),
   ]);
   if (approvers.error || rounds.error || state.error) return null;
   const followUpRow = followUp.error ? null : followUp.data;
@@ -870,6 +874,8 @@ async function loadApprovalInfo(supabase: Db, taskId: string): Promise<TaskAppro
               : null,
           sectionId: followUpRow?.after_section_id ?? null,
           reminders: followUpRow?.reminders ?? true,
+          setBy: followUpRow?.followup_set_by ?? null,
+          canChange: !changeable.error && changeable.data === true,
         },
     approverIds: (approvers.data ?? []).map((a) => a.profile_id),
     mode: settings.data?.mode === "all" ? "all" : "any",
@@ -1111,3 +1117,14 @@ async function loadExternalReview(
   return { reviewer, saved, plan, latest };
 }
 
+
+// Dec 3 batch 47 (note 14): a task's live reminders when task_pane_rows isn't there (read with the viewer's own
+// access: task_reminders RLS is Viewer+ of the task).
+async function loadTaskReminders(supabase: Db, taskId: string): Promise<TaskReminder[]> {
+  const result = await supabase
+    .from("task_reminders")
+    .select("id, offset_minutes, notify_followers")
+    .eq("task_id", taskId)
+    .is("deleted_at", null);
+  return result.error ? [] : parseReminders(result.data);
+}

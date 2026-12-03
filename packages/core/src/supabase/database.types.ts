@@ -120,6 +120,26 @@ export type Database = {
         };
         Relationships: [];
       };
+      approval_round_pins: {
+        Row: {
+          id: string;
+          round_id: string;
+          request_id: string;
+          task_id: string;
+          attachment_id: string;
+          author_id: string;
+          number: number;
+          page: number | null;
+          x: number | null;
+          y: number | null;
+          time_seconds: number | null;
+          body: string;
+          created_at: string;
+        };
+        Insert: never;
+        Update: never;
+        Relationships: [];
+      };
       comment_mentions: {
         Row: {
           comment_id: string;
@@ -227,6 +247,9 @@ export type Database = {
           // Nov 1 notes, batch 9a: Pin / Unpin (set_comment_pinned); absent on a database without it.
           pinned_at?: string | null;
           pinned_by?: string | null;
+          // Dec 3 batch 47 (S10): a reply typed in a task's Slack thread (written only by the database).
+          slack_channel_id?: string | null;
+          slack_message_ts?: string | null;
         };
         Insert: {
           id?: string;
@@ -1278,6 +1301,8 @@ export type Database = {
           deleted_at: string | null;
           signing_secret: string | null;
           max_attempts: number;
+          slack_thread_key: string | null;
+          slack_activity: string | null;
         };
         Insert: {
           id?: string;
@@ -1301,6 +1326,8 @@ export type Database = {
           deleted_at?: string | null;
           signing_secret?: string | null;
           max_attempts?: number;
+          slack_thread_key?: string | null;
+          slack_activity?: string | null;
         };
         Update: {
           id?: string;
@@ -1324,6 +1351,8 @@ export type Database = {
           deleted_at?: string | null;
           signing_secret?: string | null;
           max_attempts?: number;
+          slack_thread_key?: string | null;
+          slack_activity?: string | null;
         };
         Relationships: [];
       };
@@ -3057,6 +3086,7 @@ export type Database = {
           my_tasks_checked: string;
           date_prompt_dismissed: string[];
           work_week: number[] | null;
+          time_zone: string | null;
           created_at: string;
           updated_at: string;
         };
@@ -3070,6 +3100,7 @@ export type Database = {
           my_tasks_checked?: string;
           date_prompt_dismissed?: string[];
           work_week?: number[] | null;
+          time_zone?: string | null;
           created_at?: string;
           updated_at?: string;
         };
@@ -3083,6 +3114,7 @@ export type Database = {
           my_tasks_checked?: string;
           date_prompt_dismissed?: string[];
           work_week?: number[] | null;
+          time_zone?: string | null;
           created_at?: string;
           updated_at?: string;
         };
@@ -5213,6 +5245,57 @@ export type Database = {
         };
         Relationships: [];
       };
+      // Dec 3 batch 47 (S4): switches per kind and channel, and mutes.
+      notification_mutes: {
+        Row: {
+          id: string;
+          profile_id: string;
+          scope: string;
+          task_id: string | null;
+          project_id: string | null;
+          source: string;
+          created_at: string;
+          updated_at: string;
+          deleted_at: string | null;
+        };
+        Insert: {
+          id?: string;
+          profile_id?: string;
+          scope: string;
+          task_id?: string | null;
+          project_id?: string | null;
+          source?: string;
+          created_at?: string;
+          updated_at?: string;
+          deleted_at?: string | null;
+        };
+        Update: {
+          deleted_at?: string | null;
+        };
+        Relationships: [];
+      };
+      notification_preferences: {
+        Row: {
+          profile_id: string;
+          kind: string;
+          channel: string;
+          enabled: boolean;
+          created_at: string;
+          updated_at: string;
+        };
+        Insert: {
+          profile_id?: string;
+          kind: string;
+          channel: string;
+          enabled: boolean;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Update: {
+          enabled?: boolean;
+        };
+        Relationships: [];
+      };
       email_suppressions: {
         Row: {
           id: string;
@@ -5525,6 +5608,8 @@ export type Database = {
           after_approval?: string | null;
           after_section_id?: string | null;
           reminders?: boolean;
+          // Dec 3 batch 47 (note 4): who last chose the outcome (null = an automation, or before batch 47).
+          followup_set_by?: string | null;
         };
         Insert: {
           task_id: string;
@@ -5565,6 +5650,37 @@ export type Database = {
           reviewer_due_on?: string | null;
         };
         Update: { reviewer_email?: string | null; reviewer_name?: string | null; review_order?: string; reviewer_due_on?: string | null };
+        Relationships: [];
+      };
+      // Dec 3 batch 47 (note 14): task reminders and the once-per-due-value log (no client access).
+      task_reminders: {
+        Row: {
+          id: string;
+          task_id: string;
+          offset_minutes: number;
+          notify_followers: boolean;
+          created_by: string | null;
+          created_at: string;
+          updated_at: string;
+          deleted_at: string | null;
+        };
+        Insert: { task_id: string; offset_minutes: number; notify_followers?: boolean };
+        Update: { notify_followers?: boolean; deleted_at?: string | null };
+        Relationships: [];
+      };
+      task_reminder_deliveries: {
+        Row: {
+          id: string;
+          reminder_id: string;
+          task_id: string;
+          recipient_id: string;
+          due_key: string;
+          fire_at: string;
+          outcome: string;
+          created_at: string;
+        };
+        Insert: never;
+        Update: never;
         Relationships: [];
       };
       approval_rounds: {
@@ -6015,6 +6131,11 @@ export type Database = {
         Args: { target_task: string };
         Returns: boolean;
       };
+      // Dec 3 batch 47 (note 4): whether the caller may change what happens when it's approved.
+      approval_followup_changeable: {
+        Args: { target_task: string };
+        Returns: boolean;
+      };
       set_task_approvers: {
         Args: { target_task: string; approvers: string[]; approval_mode?: string; approval_due?: string | null };
         Returns: Json;
@@ -6143,6 +6264,18 @@ export type Database = {
         };
         Returns: Json;
       };
+      record_slack_thread_reply: {
+        Args: {
+          event_id: string;
+          team: string;
+          channel: string;
+          thread: string;
+          message_ts: string;
+          slack_user: string;
+          body: string;
+        };
+        Returns: Json;
+      };
       digest_email_items: {
         Args: { target_email: string };
         Returns: { item_id: string; kind: string; data: Json; created_at: string; parts: Json }[];
@@ -6202,6 +6335,10 @@ export type Database = {
       claim_scheduled_emails: {
         Args: { max_items?: number; only_id?: string | null };
         Returns: Database["public"]["Tables"]["email_outbox"]["Row"][];
+      };
+      claim_slack_dms: {
+        Args: { max_items?: number };
+        Returns: Json[];
       };
       alhc_queue_scheduled_emails: {
         Args: Record<PropertyKey, never>;
@@ -6298,9 +6435,30 @@ export type Database = {
         Args: { target_item: string; outcome: string; response?: Json | null; error_message?: string | null };
         Returns: undefined;
       };
+      complete_slack_dm: {
+        Args: {
+          target: string;
+          outcome: string;
+          error_code?: string | null;
+          needed_scopes?: string[] | null;
+          message_ts?: string | null;
+        };
+        Returns: string;
+      };
       create_task: {
         Args: { target_project: string; target_section: string | null; task_title: string };
         Returns: string;
+      };
+      create_task_from_slack: {
+        Args: {
+          team: string;
+          slack_user: string;
+          channel: string;
+          message_ts: string;
+          task_title: string;
+          task_notes: string | null;
+        };
+        Returns: Json;
       };
       decide_approval: {
         Args: { target_approval: string; decision: string; decision_note?: string | null };
@@ -6400,6 +6558,38 @@ export type Database = {
       set_notification_setting: {
         Args: { category: string; channel: string; enabled: boolean };
         Returns: undefined;
+      };
+      // Dec 3 batch 47 (S4): mutes and email mute links.
+      create_notification_mute_link: {
+        Args: {
+          target_profile: string;
+          target_task: string | null;
+          target_project: string | null;
+          link_category: string | null;
+          link_channel: string;
+          source_email: string | null;
+        };
+        Returns: string | null;
+      };
+      mute_notifications: {
+        Args: { mute_scope: string; target_task?: string | null; target_project?: string | null; mute_source?: string };
+        Returns: Json;
+      };
+      notification_mute_link_info: {
+        Args: { link_token: string };
+        Returns: Json;
+      };
+      notification_should_send: {
+        Args: { target_profile: string; category: string; target_task: string | null; target_project: string | null; channel: string };
+        Returns: boolean;
+      };
+      unmute_notifications: {
+        Args: { target_mute: string };
+        Returns: undefined;
+      };
+      use_notification_mute_link: {
+        Args: { link_token: string; mute_scope: string };
+        Returns: Json;
       };
       can_post_team_message: {
         Args: { target_team: string };
@@ -7019,6 +7209,10 @@ export type Database = {
         Args: { target_project: string; import_source: string; file_names?: string[] };
         Returns: string;
       };
+      submit_approval_review: {
+        Args: { target_approval: string; decision: string; decision_note?: string | null; pins?: Json };
+        Returns: undefined;
+      };
       submit_form: {
         Args: { target_form: string; submitter_email: string; answers: Json };
         Returns: Json;
@@ -7090,6 +7284,19 @@ export type Database = {
       set_my_work_week: {
         Args: { days: number[] | null };
         Returns: number[] | null;
+      };
+      // Dec 3 batch 47 (note 14): reminders, a person's time zone, and the tick (service role).
+      set_my_time_zone: {
+        Args: { zone: string };
+        Returns: string;
+      };
+      set_task_reminders: {
+        Args: { target_task: string; reminders: Json };
+        Returns: Json;
+      };
+      alhc_reminder_tick: {
+        Args: { at?: string };
+        Returns: number;
       };
       place_subtask: {
         Args: { target_task: string; before_task?: string | null; new_parent?: string | null };
@@ -7273,6 +7480,26 @@ export type Database = {
         Args: { target_project: string; destination: string | null };
         Returns: Json;
       };
+      can_manage_project_slack: {
+        Args: { target_project: string };
+        Returns: boolean;
+      };
+      clear_project_slack_channel: {
+        Args: { target_project: string };
+        Returns: undefined;
+      };
+      project_slack_channel: {
+        Args: { target_project: string };
+        Returns: Json | null;
+      };
+      set_project_slack_channel: {
+        Args: { target_project: string; channel?: Json | null; events?: string[] | null; threaded?: boolean | null };
+        Returns: Json | null;
+      };
+      register_project_slack_channel: {
+        Args: { target_project: string; acting_profile: string; channel: Json };
+        Returns: string;
+      };
       trash_task: {
         Args: { target_task: string };
         Returns: string;
@@ -7280,6 +7507,37 @@ export type Database = {
       slack_bot_token: {
         Args: { target_workspace?: string | null };
         Returns: string | null;
+      };
+      begin_slack_link: {
+        Args: {
+          target_profile: string;
+          slack_team: string;
+          slack_user: string;
+          link_name: string | null;
+          link_email: string | null;
+          link_code: string;
+        };
+        Returns: string;
+      };
+      cancel_slack_link_request: {
+        Args: { request: string };
+        Returns: boolean;
+      };
+      note_slack_link_lookup: {
+        Args: { target_profile: string };
+        Returns: undefined;
+      };
+      confirm_slack_link: {
+        Args: { link_code: string };
+        Returns: Json;
+      };
+      slack_link_allowed: {
+        Args: Record<PropertyKey, never>;
+        Returns: boolean;
+      };
+      unlink_slack: {
+        Args: Record<PropertyKey, never>;
+        Returns: boolean;
       };
       set_project_show_completed: {
         Args: { target_project: string; show: boolean | null };

@@ -1,5 +1,6 @@
 import "server-only";
 import { isSlackWebApi, slackApiError } from "@alhc/core/slack";
+import { slackPostedMessage } from "@alhc/core/slack-channels";
 import { createHmac, randomBytes } from "node:crypto";
 import { backgroundOrigin } from "@/lib/origin";
 import { BlockedAddressError, safePost, type SafePostResult } from "@/lib/safe-fetch";
@@ -140,8 +141,7 @@ async function deliver(row: OutboxRow): Promise<Result> {
     }
     throw e;
   }
-  const text = response.body.slice(0, 500);
-  const summary: Json = { status: response.status, body: text };
+  const summary = sentSummary(row, response.status, response.body);
   if (!response.ok) {
     return { outcome: "error", response: summary, error: `${row.target_hint} responded ${response.status}` };
   }
@@ -153,19 +153,55 @@ async function deliver(row: OutboxRow): Promise<Result> {
   return { outcome: "sent", response: summary };
 }
 
+// What the outbox keeps of an answer: its status and the first 500 characters. Dec 3 batch 47: a channel
+// post through Slack's Web API also keeps the message's channel and ts, so the first post about a task
+// becomes the task's thread (complete_integration_outbox records it; later posts reply in it).
+export function sentSummary(row: Pick<OutboxRow, "channel" | "target_url">, status: number, rawBody: string): Json {
+  const summary: Record<string, Json> = { status, body: rawBody.slice(0, 500) };
+  if (row.channel === "slack" && isSlackWebApi(row.target_url)) {
+    const posted = slackPostedMessage(rawBody);
+    if (posted) summary.slack = posted;
+  }
+  return summary;
+}
+
 // Claims queued deliveries with the service role and POSTs them. Without SUPABASE_SERVICE_ROLE_KEY
 // nothing is claimed and rows stay pending for a later run. Errors return rows to pending with a capped
 // exponential backoff (5, 10, 20, then 30 minutes) until the row's attempt limit (5, plus one per manual
 // retry), then they are marked failed. Retries send the same stored payload.
+// Dec 3 batch 47: the database hands out one post of a task's Slack thread at a time (oldest first), so
+// after a batch that posted some, the drain asks again (a few times) for the replies now free to go.
+const THREAD_PASSES = 3;
+
 export async function drainIntegrationOutbox(options: { onlyId?: string | null; max?: number } = {}) {
   const ctx = adminContext();
   if (!ctx) return { claimed: 0, sent: 0, mocked: 0, failed: 0, skipped: "no service role key" as const };
-  const { data, error } = await claimIntegrationOutbox(ctx, { max: options.max ?? 20, onlyId: options.onlyId ?? null });
-  if (error) throw new Error(`Failed to claim integration deliveries: ${error.message}`);
-  const counts = { claimed: data?.length ?? 0, sent: 0, mocked: 0, failed: 0, gaveUp: 0 };
+  const counts: DrainCounts = { claimed: 0, sent: 0, mocked: 0, failed: 0, gaveUp: 0 };
+  let budget = options.max ?? 20;
+  for (let pass = 0; pass < THREAD_PASSES && budget > 0; pass++) {
+    const { data, error } = await claimIntegrationOutbox(ctx, { max: budget, onlyId: options.onlyId ?? null });
+    if (error) throw new Error(`Failed to claim integration deliveries: ${error.message}`);
+    const rows = data ?? [];
+    counts.claimed += rows.length;
+    budget -= rows.length;
+    const threadPosted = await deliverBatch(ctx, rows, counts);
+    if (options.onlyId || !threadPosted) break;
+  }
+  return counts;
+}
+
+type DrainCounts = { claimed: number; sent: number; mocked: number; failed: number; gaveUp: number };
+
+// Posts a claimed batch; answers whether a post of a Slack thread went out (its next reply may be free).
+async function deliverBatch(
+  ctx: NonNullable<ReturnType<typeof adminContext>>,
+  rows: OutboxRow[],
+  counts: DrainCounts,
+): Promise<boolean> {
+  let threadPosted = false;
   // Rows go to independent receivers, so one slow endpoint doesn't hold up the rest of the batch.
   await Promise.all(
-    (data ?? []).map(async (row) => {
+    rows.map(async (row) => {
       let result: Result;
       try {
         result = await deliver(row);
@@ -176,7 +212,10 @@ export async function drainIntegrationOutbox(options: { onlyId?: string | null; 
       if (result.outcome === "error") {
         counts.failed += 1;
         if (row.attempts >= row.max_attempts) counts.gaveUp += 1;
-      } else counts[result.outcome] += 1;
+      } else {
+        counts[result.outcome] += 1;
+        if (row.slack_thread_key) threadPosted = true;
+      }
       await completeIntegrationOutbox(ctx, {
         itemId: row.id,
         outcome: result.outcome,
@@ -185,5 +224,5 @@ export async function drainIntegrationOutbox(options: { onlyId?: string | null; 
       });
     }),
   );
-  return counts;
+  return threadPosted;
 }

@@ -202,7 +202,8 @@ const BEFORE: Record<string, Record<string, Json>> = {
   "project.action.set_description.text": { mode: "append" },
   // Batch 19 (note 145): the approval's setup applies to approvals; the section to "move it to a section".
   "project.action.set_task_type.approvers": { kind: "approval" },
-  "project.action.set_task_type.approval_mode": { kind: "approval" },
+  // Dec 3 batch 47 (note 2): how they decide shows only when the approvers could be several people.
+  "project.action.set_task_type.approval_mode": { kind: "approval", approvers: ["assignee", "creator"] },
   "project.action.set_task_type.approval_due_days": { kind: "approval" },
   "project.action.set_task_type.after_approval": { kind: "approval" },
   "project.action.set_task_type.after_section_id": { kind: "approval", after_approval: "move_section" },

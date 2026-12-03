@@ -40,7 +40,7 @@ export const NOT_FRAMEABLE_SOURCE = "/:path((?!(?:forms/[^/]+(?:/embed)?$)|(?:at
 // Pages whose URL is a secret (a review link's token, an email's turn-off token, a calendar link): never
 // sent as a referrer, even to this site's own requests. The rest use strict-origin-when-cross-origin, which
 // sends other sites only the origin (never a path or a query).
-export const NO_REFERRER_SOURCES = ["/review/:path*", "/email/off", "/api/calendar/:path*"] as const;
+export const NO_REFERRER_SOURCES = ["/review/:path*", "/email/off", "/api/calendar/:path*", "/notifications/mute"] as const;
 
 export const CSP_REPORT_PATH = "/api/csp-report";
 

@@ -175,6 +175,20 @@ export function useTaskPane(): TaskPaneApi {
   );
 }
 
+// Batch 47 (file chips): which task is open and how to open another, read when it's needed (a click), so
+// it works wherever a chip is drawn — also outside the app shell, without the router or the URL's params
+// at render (it then navigates).
+export function useTaskOpener(): { openTaskId: () => string | null; openTask: (taskId: string) => void } {
+  const api = useContext(RightPanelContext);
+  return useMemo(
+    () => ({
+      openTaskId: () => (api ? (api.taskPaneVisible ? api.task : null) : new URL(window.location.href).searchParams.get("task")),
+      openTask: (taskId: string) => (api ? api.openTask(taskId) : window.location.assign(hrefWithTask(window.location.href, taskId))),
+    }),
+    [api],
+  );
+}
+
 // The task whose pane is showing (rows highlight it), or null.
 export function useOpenTaskId(): string | null {
   const api = useContext(RightPanelContext);

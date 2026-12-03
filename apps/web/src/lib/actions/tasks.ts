@@ -13,6 +13,7 @@ import type { Recurrence } from "@alhc/core/recurrence";
 import type { RequestLabel } from "@alhc/core/request-numbers";
 import { readAction, run, runWith, SCREEN_ONLY } from "@/lib/server/action";
 import type { TaskKind } from "@alhc/core/task-kinds";
+import type { ReminderChange, TaskReminder } from "@alhc/core/task-reminders";
 import type { LastProjectCode } from "@alhc/core/task-projects";
 
 
@@ -74,6 +75,14 @@ export async function updateTask(
 
 export async function setTaskRecurrence(taskId: string, rule: Recurrence | null): Promise<ActionResult> {
   return run((ctx) => tasksApi.setTaskRecurrence(ctx, taskId, rule));
+}
+
+// Review F13: the reminder editor sends one change at a time; the server applies it to the current list.
+export async function changeTaskReminders(
+  taskId: string,
+  change: ReminderChange,
+): Promise<ActionResult & { reminders?: TaskReminder[] }> {
+  return runWith(async (ctx) => ({ reminders: await tasksApi.changeTaskReminders(ctx, taskId, change) }), SCREEN_ONLY);
 }
 
 // `screenOnly` (batch 40, item 1): see updateTask.

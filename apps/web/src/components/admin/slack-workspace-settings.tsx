@@ -6,6 +6,7 @@ import { useConfirm } from "@/components/confirm";
 import { useNotify } from "@/components/toast";
 import { Timestamp } from "@/components/timestamp";
 import { EmptyState } from "@/components/ui";
+import { SlackSetupChecklist } from "@/components/admin/slack-setup-checklist";
 import {
   SLACK_WEBHOOK_PATTERN,
   destinationLabel,
@@ -27,7 +28,17 @@ import {
 // workspace's Slack app once (its bot token is checked with Slack and kept in the database, out of every
 // client's reach); its channels become the choices for every project and automation. Slack incoming
 // webhooks can be saved here too (each project's old webhook already was), for teams without an app.
-export function SlackWorkspaceSettings({ initial }: { initial: SlackSettings }) {
+// Dec 3 batch 47: the manifest carries every scope (personal links, DMs, project channels, replies) and the
+// message shortcut, and a "Slack setup" checklist says what's still missing.
+export function SlackWorkspaceSettings({
+  initial,
+  origin = null,
+  signingSecretSet = false,
+}: {
+  initial: SlackSettings;
+  origin?: string | null;
+  signingSecretSet?: boolean;
+}) {
   const notify = useNotify();
   const confirm = useConfirm();
   const [pending, start] = useTransition();
@@ -133,11 +144,11 @@ export function SlackWorkspaceSettings({ initial }: { initial: SlackSettings }) 
             >
               <ol className="list-decimal space-y-1 pl-5 text-sm text-zinc-600">
                 <li>
-                  <a href={slackManifestUrl()} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-accent-700 underline">
+                  <a href={slackManifestUrl(undefined, { origin, events: signingSecretSet })} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-accent-700 underline">
                     Create the Slack app <ExternalLink className="size-3" aria-hidden />
                   </a>{" "}
-                  (opens Slack with the app’s settings filled in: it can post messages and see the channel list), and pick your
-                  workspace.
+                  (opens Slack with the app’s settings filled in: it can post messages, see the channel list, find people by
+                  email to link their Slack, and add the “Create task in ALHC” message shortcut), and pick your workspace.
                 </li>
                 <li>Choose <em>Install to Workspace</em> and allow it.</li>
                 <li>
@@ -183,6 +194,8 @@ export function SlackWorkspaceSettings({ initial }: { initial: SlackSettings }) 
           )}
         </div>
       </section>
+
+      <SlackSetupChecklist settings={settings} origin={origin} signingSecretSet={signingSecretSet} />
 
       <section className="rounded-lg border border-zinc-200" aria-labelledby="slack-destinations-heading">
         <div className="border-b border-zinc-200 px-5 py-4">

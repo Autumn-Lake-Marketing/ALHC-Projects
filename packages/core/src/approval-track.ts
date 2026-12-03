@@ -281,7 +281,8 @@ export function approvalTrack(task: TrackTask, { nameOf }: TrackOptions): Approv
     workState = "done";
     workStatus = "Sent for approval";
   } else if (latest?.status === "changes_requested" || latest?.status === "rejected" || outsideChanges) {
-    workStatus = info?.paused ? "Paused: feedback to read" : "Back with the assignee for changes";
+    // Dec 3 batch 47 (note 11): no pause step any more; paused only means "not sent again yet".
+    workStatus = "Back with the assignee for changes";
   } else if (latest?.status === "withdrawn") {
     workStatus = latest.closedReason === "outside_changes" ? "Back with the assignee for changes" : "Withdrawn: send it again when ready";
   }

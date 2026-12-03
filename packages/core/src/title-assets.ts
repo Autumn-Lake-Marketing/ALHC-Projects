@@ -9,7 +9,9 @@
 // task's own files, and a parent's files in its subtask list, are matched by name too, so subtasks made
 // before this ("logo.pdf: Do better") get the chip as well. Pure, so the unit tests can pin it.
 
-export type TitleAsset = { id: string; name: string; contentType?: string | null };
+// Batch 47 (note 9): `taskId` is the task whose Review tab shows the file (a feedback subtask's file is its
+// parent's), and `roundKey` the round it was sent in ("team:<round id>" / "outside:<review id>"), when known.
+export type TitleAsset = { id: string; name: string; contentType?: string | null; taskId?: string; roundKey?: string };
 
 export type AssetSegment = { kind: "text"; text: string } | { kind: "asset"; text: string; asset: TitleAsset };
 
@@ -19,13 +21,20 @@ export const ASSET_TITLE_SEPARATOR = " — ";
 const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 
 // The description line that ties a subtask to a file by id. `origin` makes the link work from an email or
-// another app; without it the line still carries the id.
-export function assetRefLine(asset: Pick<TitleAsset, "id" | "name">, origin: string | null = null): string {
+// another app; without it the line still carries the id. Batch 47: `roundKey` (the round the feedback was
+// on) rides along as a "#round=<key>" fragment, which the /attachments route never sees.
+export function assetRefLine(asset: Pick<TitleAsset, "id" | "name">, origin: string | null = null, roundKey: string | null = null): string {
   const name = asset.name.replace(/\s+/g, " ").trim();
-  return `File: ${name} (${origin ?? ""}/attachments/${asset.id})`;
+  const round = roundKey && ROUND_KEY.test(roundKey) ? `#round=${roundKey}` : "";
+  return `File: ${name} (${origin ?? ""}/attachments/${asset.id}${round})`;
 }
 
-const REF_LINE = new RegExp(`^File: (.+) \\((?:[^\\s()]*?)/attachments/(${UUID})(?:[?#][^\\s()]*)?\\)\\s*$`, "gim");
+const ROUND_KEY = new RegExp(`^(?:team|outside):${UUID}$`, "i");
+
+const REF_LINE = new RegExp(
+  `^File: (.+) \\((?:[^\\s()]*?)/attachments/(${UUID})(?:\\?[^\\s()#]*)?(?:#round=((?:team|outside):${UUID}))?(?:#[^\\s()]*)?\\)\\s*$`,
+  "gim",
+);
 
 // Every file a description refers to with assetRefLine, in order, each id once.
 export function parseAssetRefs(notes: string | null | undefined): TitleAsset[] {
@@ -34,7 +43,8 @@ export function parseAssetRefs(notes: string | null | undefined): TitleAsset[] {
   for (const match of notes.matchAll(REF_LINE)) {
     const id = match[2].toLowerCase();
     const name = match[1].trim();
-    if (name && !out.some((a) => a.id === id)) out.push({ id, name });
+    const roundKey = match[3]?.toLowerCase();
+    if (name && !out.some((a) => a.id === id)) out.push(roundKey ? { id, name, roundKey } : { id, name });
   }
   return out;
 }
@@ -81,12 +91,21 @@ export function titleAssetSegments(title: string, assets: readonly TitleAsset[])
 }
 
 // The files a task's name can chip: those its description refers to (by id) first, then the extra ones
-// given (its own files, or a parent's files in its subtask list); each id once.
-export function titleAssetsFor(notes: string | null | undefined, extra: readonly TitleAsset[] = []): TitleAsset[] {
+// given (its own files, or a parent's files in its subtask list); each id once. Batch 47: `refsTaskId` is
+// the task whose Review tab shows the files the description refers to (a feedback subtask's parent).
+export function titleAssetsFor(
+  notes: string | null | undefined,
+  extra: readonly TitleAsset[] = [],
+  refsTaskId: string | null = null,
+): TitleAsset[] {
   const refs = parseAssetRefs(notes);
   const byId = new Map(extra.map((a) => [a.id, a] as const));
   // A ref takes the file's content type when it's one of the extra ones (for the chip's icon).
-  const out: TitleAsset[] = refs.map((r) => ({ ...r, contentType: byId.get(r.id)?.contentType ?? null }));
+  const out: TitleAsset[] = refs.map((r) => ({
+    ...r,
+    contentType: byId.get(r.id)?.contentType ?? null,
+    ...(refsTaskId ? { taskId: refsTaskId } : {}),
+  }));
   for (const a of extra) if (!out.some((o) => o.id === a.id)) out.push(a);
   return out;
 }

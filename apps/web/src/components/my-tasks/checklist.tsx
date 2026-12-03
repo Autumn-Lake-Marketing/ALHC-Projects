@@ -64,7 +64,15 @@ export function useChecklist(
   open: MyTask[],
   completed: MyTask[],
   mode: CheckedMode,
-  initial: { today?: string | null; timeZone?: string } = {},
+  initial: {
+    today?: string | null;
+    timeZone?: string;
+    // Batch 47 (note 7): the server copy the open tasks came from (a value that changes only with a new
+    // server render: the screen's loadedAt or its raw prop), and the person's other open tasks the screen
+    // didn't send (Home), so a quick add that lands among them counts as shown.
+    serverCopy?: unknown;
+    hiddenIds?: readonly string[];
+  } = {},
 ) {
   const today = useToday() ?? initial.today ?? null;
   const [, run] = useServerAction();
@@ -175,7 +183,12 @@ export function useChecklist(
   // have yet (Nov 3 notes, batch 19), and today's completions (yesterday's are gone).
   const doneToday = (task: MyTask) => (today ? completedToday(task.completedAt, today, initial.timeZone) : false);
   const openIds = new Set(open.map((t) => t.id));
-  const pending = usePendingCreates(QUICK_ADD_PENDING_SCOPE, open).map(pendingTask);
+  const hiddenIds = initial.hiddenIds;
+  const known = useMemo(
+    () => (hiddenIds && hiddenIds.length ? [...open, ...hiddenIds.map((id) => ({ id, title: "" }))] : open),
+    [open, hiddenIds],
+  );
+  const pending = usePendingCreates(QUICK_ADD_PENDING_SCOPE, known, { serverCopy: initial.serverCopy }).map(pendingTask);
   const rows = [...open, ...pending, ...completed.filter((t) => !openIds.has(t.id) && doneToday(t))];
   const placementOf = (task: MyTask) => (isDone(task) ? checkedPlacement(mode, !settling.has(task.id)) : "group");
 
