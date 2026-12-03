@@ -322,6 +322,8 @@ export function PendingTaskRows({
   projectId,
   sectionId,
   tasks,
+  serverCopy,
+  morePages = false,
   position,
   variant,
   indent = "pl-9",
@@ -330,13 +332,29 @@ export function PendingTaskRows({
   sectionId: string | null;
   // Every task the page has in the section (the saved one is matched among them).
   tasks: readonly { id: string; title: string }[];
+  // Batch 47 (note 7): the server's task list the page was rendered with (the view's raw prop, never an
+  // optimistic or "Show more" copy). A pending row stays until a copy rendered after the save decides.
+  serverCopy: unknown;
+  // The section has more tasks than are drawn (Show more): a task added at its end may be on a later page.
+  morePages?: boolean;
   position: "top" | "bottom";
   variant: "row" | "card";
   indent?: string;
 }) {
-  const pending = usePendingCreates(pendingTaskScope(projectId, sectionId), tasks).filter(
-    (p) => Boolean(p.meta?.atTop) === (position === "top"),
-  );
+  const notify = useNotify();
+  const atTop = position === "top";
+  const pending = usePendingCreates(pendingTaskScope(projectId, sectionId), tasks, {
+    serverCopy,
+    // Saved, but the page never showed it: say where it went instead of letting it vanish.
+    onHidden: (entry) => {
+      if (Boolean(entry.meta?.atTop) !== atTop) return;
+      notify(
+        !atTop && morePages
+          ? `Added “${entry.title}” at the end of this section. Show more to see it.`
+          : `Added “${entry.title}”. This view’s filters hide it.`,
+      );
+    },
+  }).filter((p) => Boolean(p.meta?.atTop) === atTop);
   if (pending.length === 0) return null;
   return pending.map((p) =>
     variant === "row" ? (
