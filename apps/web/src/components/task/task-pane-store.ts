@@ -128,9 +128,36 @@ export function useTaskPaneFetchedAt(id: string): PaneFetched | undefined {
 }
 
 // The pane's cache entry, noting every fetch whose own answer became the copy (Opus N1: also the cache
-// observer's refetches and a refresh that joins a fetch already running).
+// observer's refetches and a refresh that joins a fetch already running). Round 3 (Opus F7): the query
+// function runs before the cache stores its answer, so the answer is only noted when the cache reports it
+// stored (its success event). The cache tells its observers in the same flush, so the subtask list draws
+// the new copy and its new token together, never the new token with the old subtasks.
+const answered = new Map<string, PaneFetched>();
+const watchedCaches = new WeakSet<object>();
+
+function watchPaneAnswers(client: ReturnType<typeof getQueryClient>) {
+  const cache = client.getQueryCache();
+  if (watchedCaches.has(cache)) return;
+  watchedCaches.add(cache);
+  cache.subscribe((event) => {
+    if (event.type !== "updated" || event.action.type !== "success") return;
+    const key = event.query.queryKey;
+    if (key.length !== 3 || key[0] !== queryKeys.task("")[0] || key[1] !== "task" || typeof key[2] !== "string") return;
+    const id = key[2];
+    const answer = answered.get(id);
+    const data = event.query.state.data as { loadedAt?: number } | undefined;
+    if (!answer || data?.loadedAt !== answer.loadedAt) return;
+    answered.delete(id);
+    noteFetched(id, answer.loadedAt, answer.startedAt);
+  });
+}
+
 function paneQuery(id: string, run?: Parameters<typeof taskPaneQuery>[2]) {
-  return taskPaneQuery(getQueryClient(), id, run, (loadedAt, startedAt) => noteFetched(id, loadedAt, startedAt));
+  const client = getQueryClient();
+  watchPaneAnswers(client);
+  return taskPaneQuery(client, id, run, (loadedAt, startedAt) => {
+    answered.set(id, { loadedAt, startedAt });
+  });
 }
 
 // A page's server render of the open task (cold link, or the refresh after a write).

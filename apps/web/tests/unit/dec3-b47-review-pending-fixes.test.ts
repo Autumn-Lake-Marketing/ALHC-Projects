@@ -85,7 +85,7 @@ test("B: the subtask list passes the fetched-at token, not the live subtasks arr
   const source = fs.readFileSync("src/components/task/task-subtasks.tsx", "utf8");
   const call = source.match(/usePendingCreates\(pendingScope, task\.subtasks, \{[\s\S]*?\}\);/)?.[0] ?? "";
   assert.match(call, /serverCopy: paneFetched \?\? 0/);
-  assert.match(call, /serverCopyStartedAt: paneFetched\?\.startedAt/);
+  assert.match(call, /serverCopyStartedAt: paneFetched\?\.startedAt \?\? 0/);
   assert.doesNotMatch(call, /serverCopy: task\.subtasks/);
   assert.match(source, /useTaskPaneFetchedAt\(task\.id\)/);
 });
@@ -160,4 +160,59 @@ test("round 2 (Opus N1): every fetch whose answer wins notes the copy with when 
   assert.equal(typeof noted[0][1], "number");
   // Its gc timer would keep the test process alive.
   client.removeQueries({ queryKey: queryKeys.task("task-n1") });
+});
+
+test("round 3 (Codex F4): a page's server render of the task (no start time) can't drop a saved subtask", () => {
+  mock.timers.enable({ apis: ["setTimeout", "Date"], now: 2_000_000 });
+  pending.resetPendingCreatesForTests();
+  let asked = 0;
+  pending.registerPendingAsker(SCOPE, () => {
+    asked += 1;
+  });
+  const id = "task-1";
+  const task = { id, subtasks: [] } as unknown as import("@alhc/core/api/task-pane/model").TaskDetail;
+  // The subtask list reports a render's copy with start time 0 (a missing start time).
+  store.primeTaskPane(id, { task, context: null, loadedAt: 10_000 });
+  pending.notePendingScope(SCOPE, [], { loadedAt: 10_000 }, 0);
+  pending.addPendingCreate(SCOPE, "Saved one", undefined, []).settle({ savedId: "s9" });
+  mock.timers.tick(pending.PENDING_FIRST_ASK_MS);
+  assert.equal(asked, 1);
+  // A streamed page render that read before the save lands after the ask.
+  store.primeTaskPane(id, { task, context: null, loadedAt: 10_500 });
+  assert.equal(store.taskPaneFetchedAt(id), 10_500);
+  pending.notePendingScope(SCOPE, [], { loadedAt: 10_500 }, 0);
+  mock.timers.tick(0);
+  assert.equal(pending.pendingCreatesSnapshot().length, 1, "kept: a server render isn't evidence it was read after the save");
+  // The retry asks the pane for its own fetch; that one (sent after the save) decides.
+  mock.timers.tick(pending.PENDING_ASK_RETRY_MS);
+  assert.equal(asked, 2);
+  pending.notePendingScope(SCOPE, [], { loadedAt: 11_000 }, Date.now());
+  mock.timers.tick(0);
+  assert.equal(pending.pendingCreatesSnapshot().length, 0);
+});
+
+test("round 3 (Opus F7): the pane notes a fetched copy only once the cache has stored it", async () => {
+  const id = "task-f7";
+  const client = getQueryClient();
+  const transport = await import("@alhc/core/query/transport");
+  transport.configureTransport({ fetch: async () => new Response(null, { status: 404 }) });
+  // Whenever the fetched-at record is there, the cache must already hold that copy.
+  const mismatches: string[] = [];
+  const stop = client.getQueryCache().subscribe(() => {
+    const noted = store.taskPaneFetchedAt(id);
+    const cached = (client.getQueryData(queryKeys.task(id)) as { loadedAt?: number } | undefined)?.loadedAt;
+    if (noted !== undefined && noted !== cached) mismatches.push(`${noted} vs ${cached}`);
+  });
+  try {
+    store.prefetchTaskPane(id);
+    for (let i = 0; i < 50 && store.taskPaneFetchedAt(id) === undefined; i++) await new Promise((r) => setTimeout(r, 5));
+    const cached = (client.getQueryData(queryKeys.task(id)) as { loadedAt?: number } | undefined)?.loadedAt;
+    assert.equal(typeof cached, "number");
+    assert.equal(store.taskPaneFetchedAt(id), cached, "noted, with the copy's loadedAt");
+    assert.deepEqual(mismatches, []);
+  } finally {
+    stop();
+    client.removeQueries({ queryKey: queryKeys.task(id) });
+    client.removeQueries({ queryKey: queryKeys.taskContext() });
+  }
 });

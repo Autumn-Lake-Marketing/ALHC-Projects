@@ -40,12 +40,33 @@ export async function slackInboundDeps(): Promise<SlackInboundDeps> {
   };
 }
 
-// Reads at most a little past the cap, so a huge body is refused without holding it all.
+// Reads at most one chunk past the cap, so a huge body (or one sent in chunks with no length) is refused
+// without holding it all (review round 3, Grok F5). Decoded the way request.text() does; the signature is
+// checked over this text afterwards.
 export async function readSlackBody(request: Request, limit: number): Promise<string | null> {
   const declared = Number(request.headers.get("content-length") ?? "0");
   if (Number.isFinite(declared) && declared > limit) return null;
-  const raw = await request.text();
-  return Buffer.byteLength(raw, "utf8") > limit ? null : raw;
+  const reader = request.body?.getReader();
+  if (!reader) return "";
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > limit) {
+      await reader.cancel().catch(() => undefined);
+      return null;
+    }
+    chunks.push(value);
+  }
+  const bytes = new Uint8Array(size);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder().decode(bytes);
 }
 
 export function slackResponse(result: SlackInboundResult): Response {

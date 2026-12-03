@@ -546,3 +546,19 @@ begin
     'the delivery kick wakes the app for a due Slack DM';
   assert not has_function_privilege('authenticated', 'public.alhc_kick_delivery()', 'execute'), 'kick stays internal';
 end $$;
+
+-- Review round 3 (Codex F5): a task reminder's DM reads "Reminder:" (its Inbox item carries data.task_reminder).
+do $$
+declare
+  t uuid := (select id from b69_ids where name = 'a');
+  r public.slack_dm_outbox;
+begin
+  insert into public.inbox_items (recipient_id, kind, task_id, data)
+  values ('a3100690-0000-4000-8000-000000000002', 'rule', t,
+          jsonb_build_object('task_reminder', true, 'message', 'B69 reminder'));
+  select * into r from public.slack_dm_outbox
+   where profile_id = 'a3100690-0000-4000-8000-000000000002' and category = 'reminder'
+   order by created_at desc limit 1;
+  assert r.id is not null, 'a task reminder is DMed to a linked person (Slack on by default for reminders)';
+  assert (r.payload ->> 'reminder')::boolean, format('the DM is flagged as a reminder, got %s', r.payload);
+end $$;
