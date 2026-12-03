@@ -273,6 +273,8 @@ Avi: a PDF on the Files tab takes a long time to show. Before: a click → `/att
 | 150 pages, 12.3 MB (pages one by one) | 2,963 | 229 | 2,897 | 2,467 |
 | 150 pages, 12.3 MB (grouped) | 2,914 | 239 | **708** | **397** |
 
+(The 150-page one-by-one row and the → / ← numbers are from the run before the last change, which starts pdf.js beside the link requests; that change took 100–140 ms off the other cold rows: 680 → 541, 1,108 → 981, 822 → 708.)
+
 Moving with → after a file has been shown 1.5 s: the 30-page file 22 ms, the grouped 150-page file 331 ms; back with ← 16 ms (before: a full open each time). One pdf.js worker after ten moves (before: one more per PDF opened, never closed; the before run of the moves part was skipped with `--no-moves` because its leaked documents with every page drawn ran Chrome out of memory on this machine).
 
 What it doesn't fix: for a typical export (page dictionaries spread through the file) pdf.js's opening walk reads most of the file, so page 1 itself comes about as fast as before — the picture of page 1 at ~0.24 s is what people see sooner. A one-page PDF's thumbnail (~200 KB) is more bytes than the file. Reopening a file whose document was already closed (more than three opened since) reads it again: Chrome didn't reuse the range responses from its cache in this setup. Unit tests: `apps/web/tests/unit/dec3-b47-pdf-speed-*.test.ts(x)`.
