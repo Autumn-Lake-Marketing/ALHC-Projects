@@ -613,10 +613,14 @@ begin
   -- Nov 24 batch 45 added record_review_email (how a review check's email went: its sender or whoever may
   -- send it) and review_check_copy_link (a separate copyable link for an open round: Editors and whoever may
   -- send it).
+  -- Dec 3 batch 47 (S8a) added confirm_slack_link, unlink_slack (the signed-in person's own Slack link) and
+  -- slack_link_allowed (a yes / no: allowlisted and the workspace's Slack app connected).
   assert exposed =
     'acknowledge_approval,add_library_field,add_portfolio_member,add_portfolio_project,add_project_member,add_task_dependency,add_workspace_admin,apply_task_numbering,assign_request_number,'
     'browse_project_people,browse_projects,can_manage_project_template,can_view_team,cancel_approval,cancel_integration_delivery,cancel_review_check,clear_email_suppression,'
-    'complete_approval_as_approver,convert_commenter_members,create_project_from_template,create_project_from_template_custom,create_review_check,custom_field_has_role,decide_approval,decide_project_access_request,decide_team_join_request,'
+    'complete_approval_as_approver,'
+    'confirm_slack_link,'
+    'convert_commenter_members,create_project_from_template,create_project_from_template_custom,create_review_check,custom_field_has_role,decide_approval,decide_project_access_request,decide_team_join_request,'
     'delete_project_template,duplicate_project,finish_import_run,get_project_integrations,get_public_form,goal_hidden_project_count,hand_off_approval,has_portfolio_role,'
     'has_project_role,has_task_role,home_dashboard,import_attachment_file,import_attachment_targets,import_batch,inbox_page,inbox_unread_count,invite_to_workspace,is_allowlisted,'
     'is_workspace_admin,join_project,list_commenter_members,list_email_deliveries,list_email_suppressions,list_field_library,list_integration_deliveries,'
@@ -626,8 +630,12 @@ begin
     'remove_workspace_admin,remove_workspace_member,request_approval,request_project_access,request_team_join,resend_workspace_invite,restore_task,resubmit_approval,'
     'retry_email_delivery,retry_integration_delivery,review_check_copy_link,rotate_review_check_token,rule_has_role,run_manual_rule,run_portfolio_rule,save_project_as_template,send_for_approval,'
     'set_approval_followup,set_comment_pinned,set_default_project_role,set_email_conversation_override,set_project_archived,set_project_integration,set_project_slack_destination,set_project_status,set_submitter_thread_closed,set_task_approvers,set_task_dependency,'
-    'slack_destination_usable,slack_settings,start_import_run,submit_form,submitter_conversation_status,submitter_thread_status,sync_my_task_placements,task_comment_page,task_role,test_rule,transfer_portfolio_ownership,'
-    'transfer_project_ownership,update_portfolio_member_role,update_project_member_role,update_project_template,viewer_project_ids,viewer_rule_ids,withdraw_approval,workspace_email_summary,'
+    'slack_destination_usable,'
+    'slack_link_allowed,'
+    'slack_settings,start_import_run,submit_form,submitter_conversation_status,submitter_thread_status,sync_my_task_placements,task_comment_page,task_role,test_rule,transfer_portfolio_ownership,'
+    'transfer_project_ownership,'
+    'unlink_slack,'
+    'update_portfolio_member_role,update_project_member_role,update_project_template,viewer_project_ids,viewer_rule_ids,withdraw_approval,workspace_email_summary,'
     'workspace_hidden_project_count',
     format('authenticated SECURITY DEFINER surface changed: %s', exposed);
 

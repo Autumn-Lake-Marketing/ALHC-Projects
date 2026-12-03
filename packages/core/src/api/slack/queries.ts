@@ -28,3 +28,10 @@ export async function getSlackBotToken(ctx: ApiContext): Promise<string> {
   if (typeof token !== "string" || !token) throw new ApiError("not_found", "Connect Slack first");
   return token;
 }
+
+// Dec 3 batch 47 (note 15): whether the signed-in person may link their Slack (on the allowlist, and the
+// workspace's Slack app connected). An error reads as no.
+export async function slackLinkAllowed(ctx: ApiContext): Promise<boolean> {
+  const { data, error } = await ctx.db.rpc("slack_link_allowed", {});
+  return !error && data === true;
+}

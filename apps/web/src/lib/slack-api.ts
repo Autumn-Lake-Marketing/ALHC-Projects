@@ -1,36 +1,58 @@
 import "server-only";
 
-// Nov 2 notes (batch 14, 105): the two Slack Web API reads the app makes with the workspace's bot token
-// (auth.test when connecting, conversations.list for the channel picker). Fixed host, no redirects, 10 s.
-// Errors carry Slack's error code only — never the token.
+// Nov 2 notes (batch 14, 105): the Slack Web API calls the app makes with the workspace's bot token.
+// Dec 3 batch 47: one caller for every method (slackCall: GET with a query, or POST with JSON), auth.test
+// also answers the token's scopes (Slack's x-oauth-scopes header), and a missing_scope error keeps what
+// Slack said is needed. Fixed host, no redirects, 10 s. Errors carry Slack's error code only — never the
+// token, and nothing about who was looked up.
+import { parseNeededScopes, parseSlackScopes } from "@alhc/core/slack";
+
 export type SlackChannel = { id: string; name: string; is_private: boolean };
 
-async function slackGet(method: string, token: string, params: Record<string, string> = {}) {
-  const url = `https://slack.com/api/${method}?${new URLSearchParams(params).toString()}`;
-  const response = await fetch(url, {
-    headers: { Authorization: `Bearer ${token}` },
+type SlackRequest = { http?: "GET" | "POST"; params?: Record<string, string>; json?: Record<string, unknown> };
+
+export class SlackApiError extends Error {
+  constructor(
+    readonly code: string,
+    // missing_scope: the scopes Slack said the call needs.
+    readonly needed: string[] = [],
+  ) {
+    super(code);
+  }
+}
+
+export async function slackCall(method: string, token: string, request: SlackRequest = {}) {
+  if (!/^[a-z]+(\.[a-zA-Z]+)+$/.test(method)) throw new SlackApiError("invalid_method");
+  const http = request.http ?? (request.json ? "POST" : "GET");
+  const query = request.params ? `?${new URLSearchParams(request.params).toString()}` : "";
+  const response = await fetch(`https://slack.com/api/${method}${query}`, {
+    method: http,
+    headers: {
+      Authorization: `Bearer ${token}`,
+      ...(request.json ? { "Content-Type": "application/json; charset=utf-8" } : {}),
+    },
+    body: request.json ? JSON.stringify(request.json) : undefined,
     redirect: "error",
     cache: "no-store",
     signal: AbortSignal.timeout(10_000),
   });
   const body = (await response.json().catch(() => null)) as Record<string, unknown> | null;
   if (!response.ok || !body) throw new SlackApiError(`http_${response.status}`);
-  if (body.ok !== true) throw new SlackApiError(typeof body.error === "string" ? body.error : "unknown_error");
-  return body;
-}
-
-export class SlackApiError extends Error {
-  constructor(readonly code: string) {
-    super(code);
+  if (body.ok !== true) {
+    const code = typeof body.error === "string" ? body.error : "unknown_error";
+    throw new SlackApiError(code, code === "missing_scope" ? parseNeededScopes(body.needed) : []);
   }
+  return { body, headers: response.headers };
 }
 
 export async function slackAuthTest(token: string) {
-  const body = await slackGet("auth.test", token);
+  const { body, headers } = await slackCall("auth.test", token);
   return {
     teamId: typeof body.team_id === "string" ? body.team_id : null,
     teamName: typeof body.team === "string" ? body.team : null,
     botUserId: typeof body.user_id === "string" ? body.user_id : null,
+    // The token's scopes as Slack reports them (null when the header isn't there).
+    scopes: parseSlackScopes(headers.get("x-oauth-scopes")),
   };
 }
 
@@ -39,11 +61,13 @@ export async function slackListChannels(token: string): Promise<SlackChannel[]> 
   const out: SlackChannel[] = [];
   let cursor = "";
   for (let page = 0; page < 5; page++) {
-    const body = await slackGet("conversations.list", token, {
-      types: "public_channel,private_channel",
-      exclude_archived: "true",
-      limit: "1000",
-      ...(cursor ? { cursor } : {}),
+    const { body } = await slackCall("conversations.list", token, {
+      params: {
+        types: "public_channel,private_channel",
+        exclude_archived: "true",
+        limit: "1000",
+        ...(cursor ? { cursor } : {}),
+      },
     });
     for (const c of Array.isArray(body.channels) ? body.channels : []) {
       const o = c as Record<string, unknown>;
@@ -58,12 +82,74 @@ export async function slackListChannels(token: string): Promise<SlackChannel[]> 
   return out;
 }
 
+// A member of the Slack workspace (users.lookupByEmail / users.info).
+export type SlackMember = {
+  id: string;
+  teamId: string | null;
+  // The name people see in Slack (display name, else real name, else the handle).
+  name: string | null;
+  deleted: boolean;
+  isBot: boolean;
+};
+
+function toMember(user: unknown): SlackMember | null {
+  if (!user || typeof user !== "object") return null;
+  const u = user as Record<string, unknown>;
+  if (typeof u.id !== "string") return null;
+  const profile = (u.profile && typeof u.profile === "object" ? u.profile : {}) as Record<string, unknown>;
+  const pick = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : null);
+  return {
+    id: u.id,
+    teamId: pick(u.team_id),
+    name: pick(profile.display_name) ?? pick(profile.real_name) ?? pick(u.real_name) ?? pick(u.name),
+    deleted: u.deleted === true,
+    isBot: u.is_bot === true || u.id === "USLACKBOT",
+  };
+}
+
+// Who uses an email address in Slack (users:read.email). null = nobody (Slack's users_not_found).
+export async function slackLookupByEmail(token: string, email: string): Promise<SlackMember | null> {
+  try {
+    const { body } = await slackCall("users.lookupByEmail", token, { params: { email } });
+    return toMember(body.user);
+  } catch (error) {
+    if (error instanceof SlackApiError && error.code === "users_not_found") return null;
+    throw error;
+  }
+}
+
+export async function slackUserInfo(token: string, userId: string): Promise<SlackMember | null> {
+  const { body } = await slackCall("users.info", token, { params: { user: userId } });
+  return toMember(body.user);
+}
+
+// Posts a message; a member id as the channel sends it to that person's DM with the app (chat:write).
+export async function slackPostMessage(
+  token: string,
+  message: { channel: string; text: string; blocks?: unknown[]; thread_ts?: string },
+): Promise<{ channel: string | null; ts: string | null }> {
+  const { body } = await slackCall("chat.postMessage", token, { json: { unfurl_links: false, ...message } });
+  return {
+    channel: typeof body.channel === "string" ? body.channel : null,
+    ts: typeof body.ts === "string" ? body.ts : null,
+  };
+}
+
 export function slackErrorMessage(error: unknown): string {
   const code = error instanceof SlackApiError ? error.code : "unreachable";
   if (code === "invalid_auth" || code === "not_authed" || code === "token_revoked" || code === "account_inactive") {
-    return "Slack didn’t accept that token. Copy the Bot User OAuth Token (xoxb-…) from the app’s OAuth & Permissions page.";
+    return "Slack didn’t accept the app’s token. A workspace admin should copy the Bot User OAuth Token (xoxb-…) from the app’s OAuth & Permissions page and connect again.";
   }
-  if (code === "missing_scope") return "The Slack app needs the channels:read, groups:read, and chat:write scopes. Reinstall it with them.";
+  if (code === "missing_scope") {
+    const needed = error instanceof SlackApiError && error.needed.length ? error.needed.join(", ") : null;
+    return needed
+      ? `The Slack app needs the ${needed} scope${error instanceof SlackApiError && error.needed.length > 1 ? "s" : ""}. A workspace admin should add it on the app’s OAuth & Permissions page and reinstall the app (Admin console → Integrations).`
+      : "The Slack app is missing a scope. A workspace admin should reinstall it from Admin console → Integrations.";
+  }
+  if (code === "user_disabled") return "That Slack account is deactivated.";
+  if (code === "user_not_found" || code === "users_not_found") return "Slack can’t find that account.";
+  if (code === "cannot_dm_bot") return "That Slack account is a bot.";
+  if (code === "ratelimited") return "Slack is busy. Try again in a minute.";
   if (code === "unreachable") return "Couldn’t reach Slack. Try again in a moment.";
   return `Slack said: ${code}`;
 }
