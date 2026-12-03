@@ -65,7 +65,11 @@ export function isFieldChange(item: { kind: string; data: Json }): boolean {
   return item.kind === "rule" && !!d && typeof d === "object" && !Array.isArray(d) && Boolean(d.field_change);
 }
 
-export const inboxCategory = (item: { kind: string; data: Json }): InboxCategory => notificationKindOf(item);
+// The Filter keeps one "Approvals" category: requests and decisions together.
+export const inboxCategory = (item: { kind: string; data: Json }): InboxCategory => {
+  const kind = notificationKindOf(item);
+  return kind === "approval_request" ? "approval" : kind;
+};
 
 // The Filter menu's state: no categories = every kind. Kept in the page (not the URL) while the
 // person moves between tabs.

@@ -3,6 +3,7 @@
 import type { CheckedMode } from "../../checklist";
 import type { EmailPreferences } from "../../email-schedules";
 import type { MyTasksLayout } from "../../my-tasks";
+import type { NotificationMute } from "../../notification-mutes";
 import type { NotificationSettings } from "../../notifications";
 
 // Everything the Settings modal (and /settings/profile) shows about the signed-in person: their name,
@@ -23,6 +24,8 @@ export type MySettings = {
   emailComments: boolean;
   // Real features 2: the Inbox / Email switch per kind (null on a database without its migration).
   notifications: NotificationSettings | null;
+  // Dec 3 batch 47: tasks and projects the person turned off (null on a database without that update).
+  mutes: NotificationMute[] | null;
   // Real features 3: the Inbox digest and report email switches (null on a database without its migration).
   emailPreferences: EmailPreferences | null;
   joinedAt: string | null;

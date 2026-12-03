@@ -142,6 +142,7 @@ export function SettingsPanel({
                 }}
                 onCommentEmailChange={setCommentEmails}
                 sending={data.email.sending}
+                mutes={data.me.mutes}
               />
             </div>
           ) : (
