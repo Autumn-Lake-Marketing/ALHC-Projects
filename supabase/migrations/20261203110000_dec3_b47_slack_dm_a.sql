@@ -200,7 +200,7 @@ begin
       'category', category,
       'item_kind', item.kind,
       'event', item.data ->> 'event',
-      'reminder', item.data ? 'reminder'
+      'reminder', (item.data ? 'reminder' or item.data ? 'task_reminder')
     ))
   );
 exception when others then
