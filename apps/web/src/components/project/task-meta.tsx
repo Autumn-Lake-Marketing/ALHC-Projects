@@ -122,16 +122,15 @@ const APPROVAL_STATUS_CLASSES: Record<ApprovalTaskStatus, string> = {
   rejected: "bg-red-50 text-red-700 ring-red-200",
 };
 
-// Status of an approval task (List rows, Board cards, My tasks, the pane). Paused = Changes requested /
-// Rejected and the assignee hasn't marked the feedback received yet (Oct 27 notes, batch 6).
-export function ApprovalStatusBadge({ status, paused = false }: { status: ApprovalTaskStatus; paused?: boolean }) {
+// Status of an approval task (List rows, Board cards, My tasks, the pane). Dec 3 batch 47 (note 11): no
+// "Paused" chip — after changes the assignee simply sends it again; `paused` is accepted and ignored.
+export function ApprovalStatusBadge({ status }: { status: ApprovalTaskStatus; paused?: boolean }) {
   return (
     <span
       className={`inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-px text-2xs font-medium whitespace-nowrap ring-1 ring-inset ${APPROVAL_STATUS_CLASSES[status]}`}
-      title={approvalStatusText(status, paused)}
+      title={approvalStatusText(status)}
     >
       {APPROVAL_STATUS_LABELS[status]}
-      {paused ? <span className="rounded bg-white/70 px-1 text-[10px] uppercase tracking-wide">Paused</span> : null}
     </span>
   );
 }

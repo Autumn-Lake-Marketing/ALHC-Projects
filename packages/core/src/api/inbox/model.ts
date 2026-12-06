@@ -45,6 +45,9 @@ export type InboxItem = {
   // Task items: every number the task has in projects the viewer can read, in the stable order (Oct 29
   // notes, 55b); taskTitle carries the first one in front of the name.
   taskNumbers?: TaskNumber[];
+  // Dec 3 batch 47: the first project the viewer can read of a task item (stable order), for "Turn off for
+  // this project" in the card's "…" menu. Absent / null for private tasks and items without a task.
+  taskProject?: { id: string; name: string } | null;
 };
 
 type InboxRowBase = {
@@ -178,12 +181,29 @@ function objectOrNull(value: Json | undefined): Record<string, Json | undefined>
   return value as Record<string, Json | undefined>;
 }
 
-export function labelInboxWith(items: InboxItem[], numbers: Map<string, TaskNumber[]>): InboxItem[] {
-  if (numbers.size === 0) return items;
+export function labelInboxWith(
+  items: InboxItem[],
+  numbers: Map<string, TaskNumber[]>,
+  projects?: Map<string, { id: string; name: string }>,
+): InboxItem[] {
+  if (numbers.size === 0 && !projects?.size) return items;
   return items.map((item) => {
     const taskNumbers = item.taskId ? numbers.get(item.taskId) : undefined;
+    const taskProject = item.taskId ? projects?.get(item.taskId) : undefined;
+    const withProject = taskProject ? { ...item, taskProject } : item;
     return taskNumbers?.length
-      ? { ...item, taskTitle: displayTaskTitle(item.taskTitle, taskNumbers[0].label), taskNumbers }
-      : item;
+      ? { ...withProject, taskTitle: displayTaskTitle(item.taskTitle, taskNumbers[0].label), taskNumbers }
+      : withProject;
   });
+}
+
+// The first project of each task (the stable rule's first place the viewer can read).
+export function firstProjectsFromPlaces(
+  places: Map<string, readonly { projectId: string; projectName: string }[]>,
+): Map<string, { id: string; name: string }> {
+  const projects = new Map<string, { id: string; name: string }>();
+  for (const [taskId, list] of places) {
+    if (list[0]) projects.set(taskId, { id: list[0].projectId, name: list[0].projectName });
+  }
+  return projects;
 }

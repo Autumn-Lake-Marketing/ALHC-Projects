@@ -1,6 +1,7 @@
 import path from "node:path";
 import type { NextConfig } from "next";
 import { securityHeaderRules } from "./security-headers";
+import { PDF_WORKER_CACHE_RULE } from "./static-cache-headers";
 
 // Big move 2 (docs/design/monorepo.md): this app is apps/web of an npm workspace; the shared core package
 // (@alhc/core, packages/core) is TypeScript source, and npm installs every package into the repo root's
@@ -15,10 +16,13 @@ const nextConfig: NextConfig = {
   // security-headers.ts on every response (framing, nosniff, https, referrer, content policy).
   poweredByHeader: false,
   async headers() {
-    return securityHeaderRules({
-      supabaseUrl: process.env.NEXT_PUBLIC_SUPABASE_URL,
-      dev: process.env.NODE_ENV === "development",
-    });
+    return [
+      ...securityHeaderRules({
+        supabaseUrl: process.env.NEXT_PUBLIC_SUPABASE_URL,
+        dev: process.env.NODE_ENV === "development",
+      }),
+      PDF_WORKER_CACHE_RULE,
+    ];
   },
   // Turbopack compiles workspace packages on its own; listed so the intent is plain (and webpack agrees).
   transpilePackages: ["@alhc/core"],

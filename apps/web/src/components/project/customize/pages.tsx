@@ -383,7 +383,14 @@ export function AppsPage({ base, details }: { base: string; details: CustomizeDe
   return (
     <div>
       <Group label="Apps">
-        <AppRow href={`${base}/settings/integrations`} icon={Hash} label="Slack" status={slackStatus(state)} focus />
+        <AppRow
+          href={`${base}/settings/integrations`}
+          icon={Hash}
+          label="Slack channel"
+          status={details.slackChannel ? { text: `#${details.slackChannel}`, on: true } : { text: "Set up", on: false }}
+          focus
+        />
+        <AppRow href={`${base}/settings/integrations`} icon={Hash} label="Slack for automations" status={slackStatus(state)} />
         <AppRow href={`${base}/settings/integrations`} icon={ArrowUpFromLine} label="Outbound webhook" status={outboundWebhookStatus(state)} />
         <AppRow href={`${base}/settings/inbound`} icon={ArrowDownToLine} label="Inbound webhooks" status={inboundWebhooksStatus(state)} />
       </Group>

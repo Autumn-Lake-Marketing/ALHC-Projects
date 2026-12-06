@@ -74,8 +74,8 @@ test("paths draw as blocks under their question, in path order, then where they 
   assert.equal((html.match(/aria-label="Add (the first )?question to this path"/g) ?? []).length, 3);
   assert.ok(html.indexOf('data-question-card="size"') < html.indexOf('data-path="p-web"'), "Print's question inside Print's block");
   assert.ok(html.indexOf("Paths meet here") < html.indexOf('data-question-card="when"'), "the main flow continues after the paths");
-  // The preview tags path questions with their path.
-  assert.match(html, /data-preview-question="url"[^>]*border-l-4/);
+  // The preview draws path questions inside their path's column of the fork (batch 47, note 13).
+  assert.match(html, /data-fork-column="p-web"[\s\S]*?data-preview-path="p-web"[\s\S]*?data-preview-question="url"/);
 });
 
 test("a path with no answers is an error on its block, never dropped", () => {

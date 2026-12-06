@@ -30,10 +30,14 @@ import type { Profile } from "@alhc/core/api/people/model";
 import { isUuid } from "@alhc/core/ids";
 import { accessRequestOf, isAccessGranted } from "@alhc/core/access-requests";
 import { AccessRequestDecision } from "@/components/inbox/access-request-decision";
-import { isFieldChange, type InboxDensity } from "@alhc/core/inbox";
+import { isFieldChange, isTaskReminder, type InboxDensity } from "@alhc/core/inbox";
+import { reminderDueText } from "@alhc/core/task-reminders";
 import { seedFromTitle } from "@/lib/task-seed";
 import { formatDueDate } from "@/lib/dates";
 import { inboxReviewHref } from "@alhc/core/approver-review";
+import type { MuteScope } from "@alhc/core/notification-mutes";
+import { isApproverAdded } from "@alhc/core/notifications";
+import { InboxMuteMenu } from "@/components/inbox/inbox-mute-menu";
 
 // One notification card in the Inbox (Asana parity, batch 5): unread dot, actor, "Actor verb Task",
 // where it happened, the comment or message (Detailed density), an approver's "Open review" button, the
@@ -127,12 +131,21 @@ export function describeInboxItem(item: InboxItem) {
     const dueOn = dataText(item.data, "due_on");
     return { ruleName: null, verb: approvalReminderText(reminder), detail: dueOn && /^\d{4}-\d{2}-\d{2}$/.test(dueOn) ? `Approval due ${formatDueDate(dueOn)}` : null };
   }
+  // Dec 3 batch 47 (note 14): a task reminder (kind rule with data.task_reminder; no actor).
+  if (isTaskReminder(item)) {
+    const d = item.data && typeof item.data === "object" && !Array.isArray(item.data) ? item.data : {};
+    return { ruleName: null, verb: "Reminder:", detail: reminderDueText(d) };
+  }
   let verb: string = INBOX_KIND[item.kind].verb;
   if (item.kind === "approval_decided") verb = DECISION_VERB[dataText(item.data, "status") ?? ""] ?? verb;
   if (isExternalReviewItem(item)) {
     verb = EXTERNAL_VERB[dataText(item.data, "status") ?? ""] ?? "answered the external review of";
     const note = dataText(item.data, "note");
     return { ruleName: null, verb, detail: note ?? "The internal approval isn’t affected." };
+  }
+  // Dec 3 batch 47 (note 3): made an approver before the task is sent (no round yet).
+  if (isApproverAdded(item)) {
+    return { ruleName, verb: "made you an approver of", detail: "You’ll be asked to decide when it’s sent for approval." };
   }
   if (item.kind === "approval_requested" && item.data && typeof item.data === "object" && !Array.isArray(item.data) && item.data.resubmitted) {
     verb = "resubmitted for your approval";
@@ -196,8 +209,10 @@ export function inboxItemHref(item: InboxItem, taskHref: (taskId: string) => str
 
 // Hidden until the card is hovered or something in it has focus; part of the row on touch screens.
 // Positioned (relative, not static) there too, so the buttons stay above the card link's overlay.
+// On touch screens and narrow windows (a phone's width, < 640 px) the actions sit in the row instead of floating
+// over it, so they never cover the task's name (batch 47 screenshot at 390 px); the name wraps beside them.
 const ACTIONS =
-  "absolute right-2 z-10 flex items-center gap-0.5 rounded-md border border-zinc-200 bg-white p-0.5 opacity-0 shadow-sm group-hover:opacity-100 group-has-[:focus-visible]:opacity-100 [@media(hover:none)]:relative [@media(hover:none)]:inset-auto [@media(hover:none)]:translate-y-0 [@media(hover:none)]:border-0 [@media(hover:none)]:p-0 [@media(hover:none)]:opacity-100 [@media(hover:none)]:shadow-none";
+  "absolute right-2 z-10 flex items-center gap-0.5 rounded-md border border-zinc-200 bg-white p-0.5 opacity-0 shadow-sm group-hover:opacity-100 group-has-[:focus-visible]:opacity-100 [@media(hover:none)]:relative [@media(hover:none)]:inset-auto [@media(hover:none)]:translate-y-0 [@media(hover:none)]:border-0 [@media(hover:none)]:p-0 [@media(hover:none)]:opacity-100 [@media(hover:none)]:shadow-none max-sm:relative max-sm:inset-auto max-sm:shrink-0 max-sm:translate-y-0 max-sm:border-0 max-sm:p-0 max-sm:opacity-100 max-sm:shadow-none";
 const ACTION = "btn-icon size-6";
 
 export function InboxCard({
@@ -213,6 +228,9 @@ export function InboxCard({
   onRead,
   onArchive,
   onBookmark,
+  onMute,
+  onTurnOffKind,
+  onOpenSettings,
 }: {
   item: InboxItem;
   actor: Profile | undefined;
@@ -228,6 +246,10 @@ export function InboxCard({
   onRead: (read: boolean) => void;
   onArchive: (archived: boolean) => void;
   onBookmark: (bookmarked: boolean) => void;
+  // Dec 3 batch 47 (note 12): the "…" menu (turn off for this task / project / type). Without them, no menu.
+  onMute?: (scope: MuteScope) => void;
+  onTurnOffKind?: () => void;
+  onOpenSettings?: () => void;
 }) {
   const { read, archived, bookmarked } = state;
   const compact = density === "compact";
@@ -412,6 +434,9 @@ export function InboxCard({
           >
             {archived ? <ArchiveRestore className="size-3.5" /> : <Archive className="size-3.5" />}
           </button>
+          {onMute && onTurnOffKind && onOpenSettings ? (
+            <InboxMuteMenu item={item} onMute={onMute} onTurnOffKind={onTurnOffKind} onOpenSettings={onOpenSettings} />
+          ) : null}
         </div>
       </div>
     </li>

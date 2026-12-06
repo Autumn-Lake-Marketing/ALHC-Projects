@@ -36,12 +36,14 @@ import {
 } from "lucide-react";
 import { useConfirm } from "@/components/confirm";
 import { FormQuestionField } from "@/components/forms/public-form";
+import { FlowFork } from "@/components/forms/flow-fork";
 import {
   PathChoiceDialog,
   PathsPanel,
   QuestionFlow,
   SplitIntoPathsButton,
   pathQuestionCount,
+  pathColor,
   pathTags,
   type FlowContext,
   type PathTag,
@@ -87,10 +89,12 @@ import {
   putPathsTogether,
   questionOwners,
   stopSplitting,
+  orList,
   type FlowContainer,
   type FlowNode,
   type FormProblem,
 } from "@alhc/core/form-paths";
+import { forkLayout, hasFork, isAnswered, previewWidth, type ForkItem, type ForkSplit } from "@alhc/core/form-fork";
 import {
   BATCH4_QUESTION_TYPES,
   MAX_FILES_PER_QUESTION,
@@ -755,6 +759,7 @@ export function FormEditor({
     commit,
     askDeletePath,
     isMoving: (id) => movingIds.has(id),
+    openId: selectedId,
     renderAdd: (container, label) => (
       <NewQuestionMenu
         variant="path"
@@ -847,7 +852,9 @@ export function FormEditor({
           <span aria-hidden className={`flex size-8 shrink-0 items-center justify-center rounded-lg text-white ${projectColorClass(form.projectId)}`}>
             <FileInput className="size-4" />
           </span>
-          <div className="min-w-0 flex-1">
+          {/* Review fix (batch 47 screenshots): the title block keeps at least 14rem (or the row less the icon on
+              a phone) so the buttons wrap onto the next line instead of squeezing it to one word per line. */}
+          <div className="min-w-[min(14rem,calc(100%_-_2.5rem))] flex-1 max-sm:min-w-[calc(100%_-_2.5rem)]" data-form-editor-title="">
             <h2 id={titleId} className="flex min-w-0 items-center gap-2 text-base font-semibold text-zinc-900">
               <span className="truncate">{title.trim() || "Untitled form"}</span>
               <FormStatusBadge live={accepting} />
@@ -953,7 +960,7 @@ export function FormEditor({
         <p aria-live="polite" className="sr-only">
           {announcement}
         </p>
-        <div className={`grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)] ${canEdit ? "lg:grid-cols-[minmax(0,1fr)_30rem]" : ""}`}>
+        <div className={`grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)] ${canEdit ? "lg:grid-cols-[minmax(0,1fr)_30rem] 2xl:grid-cols-[minmax(0,1fr)_42rem]" : ""}`}>
           <section
             aria-label="Preview"
             className={`min-h-0 overflow-y-auto bg-zinc-100 px-4 py-6 sm:px-6 sm:py-8 ${canEdit ? (narrowPreview ? "block" : "hidden lg:block") : "block"}`}
@@ -965,6 +972,7 @@ export function FormEditor({
               accepting={accepting}
               sendConfirmation={sendConfirmation}
               questions={questions}
+              flow={flow.nodes}
               visible={visible}
               answers={answers}
               tags={tags}
@@ -1220,8 +1228,14 @@ function CopyRow({ label, value, multiline, onCopy }: { label: string; value: st
   );
 }
 
+// The preview card's width (previewWidth in @alhc/core/form-fork): three paths side by side need ~50rem, so
+// a fork that wide gets max-w-5xl instead of being cut off at the right (review fix, batch 47 screenshots).
+export const PREVIEW_MAX_WIDTH = { form: "max-w-xl", fork: "max-w-3xl", "wide-fork": "max-w-5xl" } as const;
+
 // The live preview: what people see on the form's page. Answers here are only for trying branches and
-// paths (Reset answers clears them); a path's questions carry its color on their left edge.
+// paths (Reset answers clears them). Batch 47 (note 13): a question's branches split side by side like a
+// flowchart fork (FlowFork, forkLayout in @alhc/core/form-fork): one column per path or per answer, its
+// condition on top, meeting again before the next question; stacked when the preview is narrow.
 function Preview({
   projectId,
   title,
@@ -1229,6 +1243,7 @@ function Preview({
   accepting,
   sendConfirmation,
   questions,
+  flow,
   visible,
   answers,
   tags,
@@ -1243,6 +1258,7 @@ function Preview({
   accepting: boolean;
   sendConfirmation: boolean;
   questions: FormQuestion[];
+  flow: FlowNode[];
   visible: Set<string>;
   answers: FormAnswers;
   tags: Map<string, PathTag>;
@@ -1254,10 +1270,19 @@ function Preview({
 }) {
   const labels = new Map(questions.map((q) => [q.id, q] as const));
   const answered = Object.values(answers).some((v) => v !== undefined && v !== null && v !== "" && v !== false && !(Array.isArray(v) && !v.length));
+  const layout = useMemo(() => forkLayout(flow, answers), [flow, answers]);
+  const forked = hasFork(layout);
+  const width = previewWidth(layout);
+  const previewCtx: PreviewContext = { labels, visible, answers, tags, selectedId, onAnswer, onSelect };
+  // A question picked on the Questions tab may sit in a fork column scrolled out of sight: bring it in.
+  useEffect(() => {
+    if (!selectedId || typeof document === "undefined") return;
+    document.querySelector(`[data-preview-question="${CSS.escape(selectedId)}"]`)?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [selectedId]);
   return (
-    <div className="mx-auto w-full max-w-xl">
+    <div className={`mx-auto w-full ${PREVIEW_MAX_WIDTH[width]}`} data-preview-width={width}>
       <div className="mb-2 flex h-7 items-center justify-between gap-2 text-xs text-zinc-500">
-        <span>Preview: answer the choice questions to walk their paths.</span>
+        <span>{forked ? "Preview: every branch is drawn here; the form shows only the one picked." : "Preview: answer the choice questions to walk their paths."}</span>
         {answered ? (
           <button type="button" onClick={onReset} className="inline-flex items-center gap-1 rounded-md px-1.5 py-1 font-medium text-zinc-600 hover:bg-white hover:text-zinc-900">
             <RotateCcw className="size-3.5" aria-hidden />
@@ -1283,61 +1308,7 @@ function Preview({
             </p>
           </div>
           <div className="mt-5 flex flex-col gap-2">
-            {questions.map((question) => {
-              const shown = visible.has(question.id);
-              const tag = tags.get(question.id);
-              const parent = question.show_if ? labels.get(question.show_if.question_id) : null;
-              const selected = selectedId === question.id;
-              const answersText =
-                parent &&
-                (branchOptions(parent)
-                  .filter((o) => question.show_if?.option_ids.includes(o.id))
-                  .map((o) => o.label)
-                  .join(" or ") ||
-                  "…");
-              return (
-                <div
-                  key={question.id}
-                  onClick={onSelect ? () => onSelect(question.id) : undefined}
-                  data-preview-question={question.id}
-                  className={`group relative rounded-lg border px-3 py-3 transition-[opacity,border-color,background-color] duration-150 ${
-                    selected ? "border-accent-400 bg-accent-50/30 ring-1 ring-accent-300" : onSelect ? "border-transparent hover:border-zinc-200" : "border-transparent"
-                  } ${tag ? `border-l-4 ${tag.color.edge}` : ""} ${shown ? "" : "opacity-50"}`}
-                >
-                  {parent ? (
-                    <p className="mb-1.5 flex flex-wrap items-center gap-1 text-2xs font-medium text-zinc-500">
-                      {tag ? (
-                        <span className={`inline-flex items-center gap-1 rounded px-1.5 py-px ${tag.color.chip}`}>
-                          <span aria-hidden className={`size-1.5 rounded-full ${tag.color.dot}`} />
-                          {tag.label}
-                        </span>
-                      ) : (
-                        <GitBranch className="size-3" aria-hidden />
-                      )}
-                      Shown if “{parent.label || "an earlier question"}” is {answersText}
-                    </p>
-                  ) : null}
-                  <FormQuestionField
-                    question={question.label.trim() ? question : { ...question, label: "Untitled question" }}
-                    value={answers[question.id]}
-                    onChange={(value) => onAnswer(question.id, value)}
-                    idPrefix="preview"
-                  />
-                  {onSelect ? (
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onSelect(question.id);
-                      }}
-                      className="absolute right-2 top-2 rounded px-1.5 py-0.5 text-2xs font-medium text-accent-700 opacity-0 hover:bg-accent-50 focus-visible:opacity-100 group-hover:opacity-100"
-                    >
-                      Edit
-                    </button>
-                  ) : null}
-                </div>
-              );
-            })}
+            <PreviewItems items={layout} ctx={previewCtx} />
           </div>
           <div className="mt-6 flex items-center gap-3">
             <button type="button" disabled className="btn-primary h-9 px-4">
@@ -1347,6 +1318,135 @@ function Preview({
           </div>
         </div>
       </div>
+    </div>
+  );
+}
+
+type PreviewContext = {
+  labels: Map<string, FormQuestion>;
+  visible: Set<string>;
+  answers: FormAnswers;
+  tags: Map<string, PathTag>;
+  selectedId: string | null;
+  onAnswer: (id: string, value: FormAnswers[string]) => void;
+  onSelect: ((id: string) => void) | null;
+};
+
+// One list of the preview (the form, or one fork column): its questions and the forks under them.
+function PreviewItems({ items, ctx }: { items: ForkItem[]; ctx: PreviewContext }) {
+  return (
+    <div className="flex flex-col gap-2">
+      {items.map((item) =>
+        item.kind === "question" ? (
+          <PreviewQuestion key={item.node.question.id} question={item.node.question} caption={item.caption} ctx={ctx} />
+        ) : (
+          <PreviewFork key={`fork-${item.source.id}`} fork={item} ctx={ctx} />
+        ),
+      )}
+    </div>
+  );
+}
+
+function PreviewFork({ fork, ctx }: { fork: ForkSplit; ctx: PreviewContext }) {
+  const source = fork.source;
+  const sourceLabel = source.label.trim() || "the question above";
+  const answered = isAnswered(ctx.answers[source.id]);
+  return (
+    <FlowFork
+      forkId={source.id}
+      forkLabel={fork.caption}
+      stripLabel={`${fork.mode === "paths" ? "Paths" : "Branches"} of “${sourceLabel}”`}
+      columns={fork.columns.map((column) => {
+        const color = pathColor(column.path ?? { id: column.key }, column.position, fork.depth);
+        return {
+          key: column.key,
+          content: (
+            <section
+              aria-label={`${column.label}: ${column.answers}`}
+              data-preview-path={column.key}
+              data-taken={column.taken ? "" : undefined}
+              className={`rounded-lg border border-l-4 ${color.block} ${color.edge} px-1.5 pb-1.5 pt-1.5 transition-opacity ${answered && !column.taken ? "opacity-60" : ""}`}
+            >
+              <header className="flex min-h-6 flex-wrap items-center gap-x-2 gap-y-0.5 px-1.5">
+                <span aria-hidden className={`size-2 shrink-0 rounded-full ${color.dot}`} />
+                <h4 className={`min-w-0 truncate text-xs font-semibold ${color.text}`}>{column.label}</h4>
+                <span className="min-w-0 flex-1 truncate text-2xs text-zinc-500">{column.answers}</span>
+                {column.taken ? <span className={`rounded px-1.5 py-px text-2xs font-medium ${color.chip}`}>Picked</span> : null}
+              </header>
+              {column.items.length ? (
+                <div className="mt-1">
+                  <PreviewItems items={column.items} ctx={ctx} />
+                </div>
+              ) : (
+                <p className="px-1.5 py-2 text-2xs text-zinc-400">No questions on this path.</p>
+              )}
+            </section>
+          ),
+        };
+      })}
+      after={
+        fork.unclaimed.length ? (
+          <p className="text-2xs text-zinc-500">
+            {orList(fork.unclaimed.map((label) => `“${label}”`))} {fork.unclaimed.length === 1 ? "shows" : "show"} none of these.
+          </p>
+        ) : null
+      }
+    />
+  );
+}
+
+function PreviewQuestion({ question, caption, ctx }: { question: FormQuestion; caption: boolean; ctx: PreviewContext }) {
+  const { onSelect } = ctx;
+  const shown = ctx.visible.has(question.id);
+  const tag = ctx.tags.get(question.id);
+  const parent = caption && question.show_if ? ctx.labels.get(question.show_if.question_id) : null;
+  const selected = ctx.selectedId === question.id;
+  const answersText =
+    parent &&
+    (branchOptions(parent)
+      .filter((o) => question.show_if?.option_ids.includes(o.id))
+      .map((o) => o.label)
+      .join(" or ") ||
+      "…");
+  return (
+    <div
+      onClick={onSelect ? () => onSelect(question.id) : undefined}
+      data-preview-question={question.id}
+      className={`group relative rounded-lg border bg-white px-3 py-3 transition-[opacity,border-color,background-color] duration-150 ${
+        selected ? "border-accent-400 bg-accent-50/30 ring-1 ring-accent-300" : onSelect ? "border-transparent hover:border-zinc-200" : "border-transparent"
+      } ${parent && tag ? `border-l-4 ${tag.color.edge}` : ""} ${shown ? "" : "opacity-50"}`}
+    >
+      {parent ? (
+        <p className="mb-1.5 flex flex-wrap items-center gap-1 text-2xs font-medium text-zinc-500">
+          {tag ? (
+            <span className={`inline-flex items-center gap-1 rounded px-1.5 py-px ${tag.color.chip}`}>
+              <span aria-hidden className={`size-1.5 rounded-full ${tag.color.dot}`} />
+              {tag.label}
+            </span>
+          ) : (
+            <GitBranch className="size-3" aria-hidden />
+          )}
+          Shown if “{parent.label || "an earlier question"}” is {answersText}
+        </p>
+      ) : null}
+      <FormQuestionField
+        question={question.label.trim() ? question : { ...question, label: "Untitled question" }}
+        value={ctx.answers[question.id]}
+        onChange={(value) => ctx.onAnswer(question.id, value)}
+        idPrefix="preview"
+      />
+      {onSelect ? (
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            onSelect(question.id);
+          }}
+          className="absolute right-2 top-2 rounded px-1.5 py-0.5 text-2xs font-medium text-accent-700 opacity-0 hover:bg-accent-50 focus-visible:opacity-100 group-hover:opacity-100"
+        >
+          Edit
+        </button>
+      ) : null}
     </div>
   );
 }
@@ -1572,7 +1672,8 @@ function QuestionCard({
   const hasProblem = problems.length > 0;
 
   useEffect(() => {
-    if (open) cardRef.current?.scrollIntoView({ block: "nearest" });
+    // inline too: a card in a path column of the fork may sit in the strip's scrolled-away part.
+    if (open) cardRef.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }, [open]);
 
   // Reordering moves the card in the page, which can drop the focus: put it back on the control that

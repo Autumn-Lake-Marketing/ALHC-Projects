@@ -137,6 +137,29 @@ path**. After the last block a small "↳ Paths meet here" line leads into the n
 - **Preview** (left side): a path picker above the preview ("Preview as: Print / Web / Otherwise") walks
   that path; clicking a question in the preview selects it in the list, as today.
 - Below Admin the flow is read-only (Nov 1 notes, batch 11, item 74).
+- **Batch 47 (note 13): the fork.** Both the preview and the Questions tab draw a split side by side, like a
+  flowchart: a small fork node under the question ("Splits on “What do you need?”"), one column per path
+  (or, in the preview, per answer set of plain "Show if" branches that follow the question right away),
+  each headed by its condition, connector lines, and "Paths meet here" before the next question. Many
+  columns scroll sideways (the strip is a focusable group). Below a 36rem container (phones, the editing
+  side at its usual 30rem, a fork nested in a column) it stacks on the branch line drawn above. Layout
+  only: `forkLayout` (`@alhc/core/form-fork`) reads `buildFlow` and `FlowFork`
+  (`components/forms/flow-fork.tsx`) draws it; form-paths.ts is unchanged. From 2xl the editing side is
+  42rem so its forks have room; an open question's column gets a wider track.
+
+```
+        What do you need?
+               │
+   ⑂ Splits on “What do you need?”
+     ┌─────────┴─────────┐
+ ┌───┴────────┐   ┌──────┴──────┐
+ │ ● banana   │   │ ● Shlamana  │
+ │ Yay        │   │ Wow         │
+ └───┬────────┘   └──────┬──────┘
+     └─────────┬─────────┘
+        ↳ Paths meet here
+            When?
+```
 
 ### 2.3 The public form at runtime
 

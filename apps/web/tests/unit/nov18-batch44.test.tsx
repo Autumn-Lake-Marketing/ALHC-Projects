@@ -318,9 +318,10 @@ test("item 1: the review page's answer and the approver review's Submit never ne
   assert.match(portal, /aria-label="Your review"\s+className="[^"]*lg:sticky lg:top-4[^"]*lg:max-h-\[calc\(100dvh-6rem\)\][^"]*lg:overflow-y-auto/);
   assert.match(portal, /data-review-answer=""\s+className="fixed inset-x-0 bottom-0[^"]*lg:sticky lg:bottom-0/, "a fixed bar on phones, pinned to the column's bottom on wide screens");
   const approver = source("src/components/task/approver-review.tsx");
-  assert.match(approver, /full \? "sticky bottom-0 z-10/);
-  // A sticky bar can't rise above its own block: the page's details and text are drawn inside the review,
-  // and a text-only round's decisions are pinned too.
+  // Dec 3 batch 47 (note 5): the decision panel sits beside the file in a sticky side column on wide screens
+  // (never a bar over the image); the page's details and text are drawn above the file, full width.
+  assert.match(approver, /className="min-w-0 lg:sticky lg:top-0 lg:max-h-\[calc\(100dvh-8rem\)\] lg:overflow-y-auto"/);
+  assert.doesNotMatch(approver, /sticky bottom-0/);
   assert.match(approver, />\s*\{intro\}/);
   const page = source("src/components/task/approver-review-page.tsx");
   assert.match(page, /intro=\{\s*<>\s*<ReviewTaskDetailsPanel details=\{details\} \/>\s*\{finalText\}/);

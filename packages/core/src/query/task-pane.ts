@@ -42,15 +42,24 @@ export function taskPaneQuery(
   client: QueryClient,
   taskId: string,
   run: (load: () => Promise<TaskPanePayload>) => Promise<TaskPanePayload> = (load) => load(),
+  // Batch 47 review: told when this fetch's own answer became the cached copy, with the answer's loadedAt
+  // and when (this device's clock) the request went out — every fetch of the entry, whoever started it.
+  onAnswer?: (loadedAt: number, startedAt: number) => void,
 ): FetchQueryOptions<PaneDetail> & { queryKey: readonly unknown[] } {
   const queryKey = queryKeys.task(taskId);
   return {
     queryKey,
     queryFn: async () => {
-      const payload = await run(() => fetchPanePayload(client, taskId));
+      let startedAt = Date.now();
+      const payload = await run(() => {
+        startedAt = Date.now();
+        return fetchPanePayload(client, taskId);
+      });
       if (payload.context) writeNewest(client, queryKeys.taskContext(), payload.context, payload.loadedAt);
       // A live patch or a server render newer than this answer stays.
-      return newestOf(readStamped<TaskDetail | null>(client, queryKey), { value: payload.task, loadedAt: payload.loadedAt });
+      const kept = newestOf(readStamped<TaskDetail | null>(client, queryKey), { value: payload.task, loadedAt: payload.loadedAt });
+      if (onAnswer && kept?.loadedAt === payload.loadedAt) onAnswer(payload.loadedAt, startedAt);
+      return kept;
     },
     retry: false,
     gcTime: isServer ? Infinity : PANE_GC_MS,
