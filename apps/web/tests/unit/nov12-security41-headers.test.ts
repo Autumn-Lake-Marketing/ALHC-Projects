@@ -94,10 +94,12 @@ test("attachment previews can be framed by this app only (the approver's review)
     assert.equal(h.get("x-frame-options"), "SAMEORIGIN", path);
     assert.match(h.get("content-security-policy") ?? "", /frame-ancestors 'self'/, path);
   }
-  assert.match(
+  // Dec 3 batch 47: the approver's review draws PDFs with the app's own renderer (pins on the page), so it frames
+  // nothing any more; the rule stays so an /attachments preview is never framed by another site.
+  assert.doesNotMatch(
     readFileSync(new URL("../../src/components/task/approver-review.tsx", import.meta.url), "utf8"),
-    /<iframe[^>]*src=\{`\/attachments\//,
-    "the one iframe the app draws points at /attachments",
+    /<iframe/,
+    "no frame in the approver's review",
   );
 });
 

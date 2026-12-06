@@ -22,6 +22,11 @@ export async function setMyWorkWeek(days: number[] | null): Promise<ActionResult
   return run((ctx) => meApi.setMyWorkWeek(ctx, days));
 }
 
+// Dec 3 batch 47 (note 14): the browser's zone, for date-only reminders at 9:00 AM. Nothing on screen changes.
+export async function saveMyTimeZone(zone: string): Promise<ActionResult> {
+  return run((ctx) => meApi.setMyTimeZone(ctx, zone), { refresh: false, deliver: false });
+}
+
 export async function setOpenPersonalView(enabled: boolean): Promise<ActionResult> {
   return run((ctx) => meApi.setOpenPersonalView(ctx, enabled));
 }

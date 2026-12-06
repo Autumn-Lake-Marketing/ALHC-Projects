@@ -41,7 +41,7 @@ export function TodayCard({
   laterCount: number;
 }) {
   const { open, completed } = useLiveMyTasks(serverOpen, serverCompleted, loadedAt, hiddenIds);
-  const list = useChecklist(open, completed, checked, { today, timeZone });
+  const list = useChecklist(open, completed, checked, { today, timeZone, serverCopy: loadedAt ?? serverOpen, hiddenIds });
   return (
     <Widget
       labelledBy="home-today"

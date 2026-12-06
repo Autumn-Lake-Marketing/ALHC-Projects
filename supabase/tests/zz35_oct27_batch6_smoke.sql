@@ -315,11 +315,7 @@ do $$
 declare
   t uuid := (select id from b6_ids where name = 'ap');
 begin
-  begin
-    perform public.send_for_approval(t, 'v4', '{}', false, 'complete', null);
-    raise exception 'acknowledge first';
-  exception when check_violation then null;
-  end;
+  -- Batch 47 (note 11): sending again no longer needs this step; acknowledge_approval still works.
   perform public.acknowledge_approval(t);
   assert not (public.task_approval_state(t) ->> 'paused')::boolean, 'not paused';
   assert exists (select 1 from public.task_stories where task_id = t and kind = 'approval_resubmitted'

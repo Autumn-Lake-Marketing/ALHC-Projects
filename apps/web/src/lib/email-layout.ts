@@ -122,12 +122,16 @@ export function layout(
     blocks?: Block[];
     // A small link under the footer lines (the digest's and report's "Turn off" links).
     footerLink?: Action | null;
+    // Dec 3 batch 47: one small centered line of links under the footer ("Mute this task · Mute this project ·
+    // Notification settings"); in the text part, one "Label: link" line each.
+    footerLinks?: Action[];
     // The email's design (Email designs): logo, accent, header, heading, intro, small print, sign-off,
     // button, and which blocks show. Without one, the built-in internal look.
     design?: AppliedDesign | null;
   } = {},
 ): Rendered {
   const { preface, blocks = [], footerLink } = options;
+  const footerLinks = options.footerLinks ?? [];
   const replyable = options.replyable === true;
   const replyLine = replyable ? CAN_REPLY_NOTE : "";
   const noReply = replyable ? "" : [NO_REPLY_NOTE, options.noReplyHint?.trim() ?? ""].filter(Boolean).join(" ");
@@ -167,6 +171,7 @@ export function layout(
     action ? [`${action.label}: ${action.href}`] : [],
     footer,
     footerLink ? [`${footerLink.label}: ${footerLink.href}`] : [],
+    footerLinks.map((l) => `${l.label}: ${l.href}`),
     signOff ? ["—", signOff] : [],
     noReply ? [noReply] : [],
   ];
@@ -266,6 +271,13 @@ ${footer.map(small).join("")}
 ${
   footerLink
     ? `<p style="margin:0 0 10px 0;font-size:12px;line-height:18px;text-align:center;${font}"><a href="${escapeHtml(footerLink.href)}" style="color:${link};text-decoration:underline">${escapeHtml(footerLink.label)}</a></p>`
+    : ""
+}
+${
+  footerLinks.length
+    ? `<p data-footer-links="" style="margin:0 0 10px 0;font-size:12px;line-height:18px;text-align:center;color:#64748b;${font}">${footerLinks
+        .map((l) => `<a href="${escapeHtml(l.href)}" style="color:${link};text-decoration:underline">${escapeHtml(l.label)}</a>`)
+        .join(" &middot; ")}</p>`
     : ""
 }
 ${

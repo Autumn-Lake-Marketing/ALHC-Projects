@@ -3,6 +3,7 @@
 import { type ApiContext, read } from "../core/context";
 import { rows, rpcMissing } from "../core/db";
 import {
+  firstProjectsFromPlaces,
   type InboxItem,
   inboxItemsFromPage,
   type InboxMessageRow,
@@ -11,7 +12,8 @@ import {
   type InboxTeamMessageRow,
   labelInboxWith,
 } from "./model";
-import { visibleTaskNumbers } from "../numbers/queries";
+import { numbersFromPlaces } from "../numbers/model";
+import { visibleTaskNumbers, visibleTaskPlacesOrNull } from "../numbers/queries";
 import type { TaskApproval } from "../task-pane/model";
 import { taskTitles } from "../tasks/queries";
 import { INBOX_LIMIT, type InboxTab, withoutTeamMessages } from "../../inbox";
@@ -29,9 +31,12 @@ export const listInbox = read(async (ctx: ApiContext, tab: InboxTab = "activity"
   return labelInbox(ctx, withoutTeamMessages(inboxItemsFromPage(page.data)));
 });
 
+// Numbers and (Dec 3 batch 47) the first readable project of each task item, from one task_project_labels read.
 async function labelInbox(ctx: ApiContext, items: InboxItem[]): Promise<InboxItem[]> {
-  const numbers = await visibleTaskNumbers(ctx, items.map((item) => item.taskId).filter((id): id is string => Boolean(id)));
-  return labelInboxWith(items, numbers);
+  const ids = items.map((item) => item.taskId).filter((id): id is string => Boolean(id));
+  const places = await visibleTaskPlacesOrNull(ctx, ids);
+  if (!places) return labelInboxWith(items, await visibleTaskNumbers(ctx, ids));
+  return labelInboxWith(items, numbersFromPlaces(places), firstProjectsFromPlaces(places));
 }
 
 //   activity = not archived, archive = archived, bookmarks = bookmarked (archived or not),

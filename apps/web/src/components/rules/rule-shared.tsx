@@ -55,6 +55,7 @@ import {
 import type { Json } from "@alhc/core/supabase/database.types";
 import { WEEKDAYS } from "@alhc/core/workdays";
 import { chooseFor, hasValue } from "@alhc/core/rule-params";
+import { ruleApproversCouldBeSeveral } from "@alhc/core/approval-summary";
 
 export type RuleContext = {
   sections: { id: string; name: string }[];
@@ -719,7 +720,7 @@ export function describeAction(a: RuleAction, ctx: RuleContext) {
       const parts: string[] = [];
       const approvers = peopleNames(ctx, a.approvers);
       if (approvers.length) parts.push(`approved by ${joinWords(approvers, "and")}`);
-      if (given(a.approval_mode)) parts.push(labelOf(APPROVAL_MODES, a.approval_mode));
+      if (given(a.approval_mode) && ruleApproversCouldBeSeveral(a.approvers)) parts.push(labelOf(APPROVAL_MODES, a.approval_mode));
       const due = wholeNumber(a.approval_due_days);
       if (due !== null) parts.push(due === 0 ? "due today" : `due in ${due} ${a.approval_business_days === true ? "business " : ""}day${due === 1 ? "" : "s"}`);
       if (given(a.after_approval)) {

@@ -5,6 +5,34 @@ import { createPortal } from "react-dom";
 import { registerPopover } from "@/components/overlay-registry";
 import { leaveGhost } from "@/lib/exit-ghost";
 
+type PanelPosition = { top?: number; bottom?: number; left?: number; right?: number; placed?: boolean };
+type Box = { top: number; bottom: number; left: number; right: number; width: number; height: number };
+
+// Where a panel goes so it stays inside the window (8 px margin), or null when it already fits. Keeps the original
+// anchor (top or bottom, left or right) unless that side overflows, so a panel that opens upward keeps its bottom
+// on the button while its content grows or shrinks.
+export function fitPanel(position: PanelPosition, panel: Box, anchor: Box, width: number, height: number): PanelPosition | null {
+  const margin = 8;
+  let next: PanelPosition | null = null;
+  if (panel.bottom > height - margin || panel.top < margin) {
+    const above = anchor.top - panel.height - 4;
+    const below = anchor.bottom + 4;
+    const top =
+      panel.bottom > height - margin
+        ? above >= margin
+          ? above
+          : height - panel.height - margin
+        : below + panel.height <= height - margin
+          ? below
+          : margin;
+    next = { ...position, top: Math.max(top, margin), bottom: undefined };
+  }
+  if (panel.right > width - margin || panel.left < margin) {
+    next = { ...(next ?? position), left: Math.max(Math.min(panel.left, width - panel.width - margin), margin), right: undefined };
+  }
+  return next;
+}
+
 // A button with a floating panel. The panel is position: fixed and rendered on document.body (a portal),
 // so neither scrolling containers (e.g. the project tab bar) nor a transformed ancestor (the bulk bar is
 // centred with a transform, which would make "fixed" relative to it) can clip or offset it. It is kept
@@ -21,6 +49,7 @@ export function Popover({
   tooltip,
   buttonId,
   disabled = false,
+  autoFocus = false,
   onOpenChange,
   children,
 }: {
@@ -36,6 +65,8 @@ export function Popover({
   // Lets other controls open it (document.getElementById(buttonId).click()).
   buttonId?: string;
   disabled?: boolean;
+  // The button a Dialog focuses first when it opens (data-autofocus).
+  autoFocus?: boolean;
   onOpenChange?: (open: boolean) => void;
   children: (close: () => void) => ReactNode;
 }) {
@@ -76,32 +107,28 @@ export function Popover({
     const panel = panelRef.current?.getBoundingClientRect();
     const anchor = buttonRef.current?.getBoundingClientRect();
     if (!panel || !anchor) return;
-    const margin = 8;
-    const width = window.innerWidth;
-    const height = window.innerHeight;
-    // Keep the original anchor (top or bottom, left or right) unless that side overflows, so a panel
-    // that opens upward keeps its bottom on the button while its content grows or shrinks.
-    const next = { ...position, placed: true };
-    if (panel.bottom > height - margin || panel.top < margin) {
-      const above = anchor.top - panel.height - 4;
-      const below = anchor.bottom + 4;
-      const top =
-        panel.bottom > height - margin
-          ? above >= margin
-            ? above
-            : height - panel.height - margin
-          : below + panel.height <= height - margin
-            ? below
-            : margin;
-      next.top = Math.max(top, margin);
-      next.bottom = undefined;
-    }
-    if (panel.right > width - margin || panel.left < margin) {
-      next.left = Math.max(Math.min(panel.left, width - panel.width - margin), margin);
-      next.right = undefined;
-    }
-    setPosition(next);
+    setPosition({ ...(fitPanel(position, panel, anchor, window.innerWidth, window.innerHeight) ?? position), placed: true });
   }, [position]);
+
+  // Batch 47 (screenshot): a panel whose content grows after it was placed (the due date picker's Reminders
+  // opening) is moved back into view, so nothing is cut off below the window; past 70vh it scrolls inside.
+  const placed = position?.placed === true;
+  useEffect(() => {
+    const node = panelRef.current;
+    if (!placed || !node || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => {
+      const panel = node.getBoundingClientRect();
+      const anchor = buttonRef.current?.getBoundingClientRect();
+      if (!anchor) return;
+      setPosition((current) => {
+        if (!current) return current;
+        const next = fitPanel(current, panel, anchor, window.innerWidth, window.innerHeight);
+        return next ? { ...next, placed: true } : current;
+      });
+    });
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [placed]);
 
   // Nov 2 notes (batch 14, 99): one menu at a time. Opening this one closes any other (except the one it
   // was opened from), and a modal or the ⌘K palette closes it.
@@ -174,6 +201,7 @@ export function Popover({
         aria-haspopup="dialog"
         aria-expanded={open}
         data-tooltip={tooltip}
+        data-autofocus={autoFocus ? "" : undefined}
         disabled={disabled}
         onClick={toggle}
         className={buttonClassName}

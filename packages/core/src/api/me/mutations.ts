@@ -63,6 +63,15 @@ export async function setMyWorkWeek(ctx: ApiContext, days: number[] | null): Pro
   check(saved);
 }
 
+// Dec 3 batch 47 (note 14): the person's time zone, synced from their browser. Date-only task reminders fire at
+// 9:00 AM in it.
+export async function setMyTimeZone(ctx: ApiContext, zone: string): Promise<void> {
+  if (typeof zone !== "string" || !zone || zone.length > 64) throw invalid("Unknown time zone");
+  const result = await ctx.db.rpc("set_my_time_zone", { zone });
+  if (result.error?.code === "PGRST202") return;
+  check(result);
+}
+
 // Settings → Display: open my own saved view of a project first (when I have one).
 export async function setOpenPersonalView(ctx: ApiContext, enabled: boolean): Promise<void> {
   const supabase = ctx.db;

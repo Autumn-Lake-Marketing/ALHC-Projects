@@ -260,6 +260,25 @@ The 497 ms back to My tasks is the browser drawing 1,700 open tasks, not waiting
 
 **Checks on the same stack (after build, scripted):** pane rename → List row at once; List completion → open pane at once and back; a rename whose write fails (the request is held 1.5 s, then cut) shows at once in the List and the pane, then both go back to the old name; a revisit draws without a blocking render and revalidates once in the background; no page errors. Cache bounds, newest-wins, edit rollback, and route freshness rules: `tests/unit/nov4-batch28.test.ts`.
 
+## Dec 3 notes (batch 47, note 17): Files tab PDF preview
+
+Avi: a PDF on the Files tab takes a long time to show. Before: a click → `/attachments/<id>?media=1` (four Supabase calls in a row, then a redirect to a new signed link, so the browser's cache never hit) → the whole file downloaded into memory → pdf.js loaded and a new worker started → every page (up to 200) drawn at once at up to 2.5× (page 1 queued with all the others, and documents never closed). Now: signed links cached in memory until shortly before they expire (`@alhc/core/query/attachment-links`, `GET /attachments/<id>?json=1` with `expiresAt` + `expiresIn`), the stored first-page thumbnail shown at once in page 1's place (drawn on upload, or the first time an older PDF is opened), pdf.js and one worker for the whole tab warmed while the Files page is idle and when a file is hovered or focused, pdf.js reading byte ranges straight from Storage, page 1 drawn first at the width it's shown and the other pages only when they come near, the next / previous files fetched ahead once the one on screen is shown, at most three idle documents kept (the rest destroyed), and the versioned worker served `immutable`.
+
+**How it was measured.** `scripts/perf/pdf-preview-timing.mjs`: the real `FilePreviewOverlay` + `ReviewViewer` bundled from `cb2afc2` (before) and from this branch (after), run in headless Chrome 156 against a local stand-in for the app route (a redirect or JSON, waiting 40 ms per Supabase call the real route makes in a row: 4 before, 3 after, 2 for a thumbnail link) and for Storage (another origin: byte ranges, CORS with the range headers exposed, `max-age=3600`, a new token per link), with Chrome throttled to 40 ms per request and 50 Mbit/s. Time from the overlay being asked to open to the thumbnail painted (placeholder) and to page 1's canvas drawn by pdf.js. The PDFs are made by the script (JPEG scans with text): one page (0.1 MB), 30 pages (2.5 MB), and 150 pages (12.3 MB) twice — page dictionaries next to their pages (how Chrome / Word / LibreOffice export) and grouped together (object streams / linearized files). Median of 3 rounds, each in a new browser profile. It is a model of the route, not the deployed route (that needs Auth, PostgREST, and Storage): the Storage stand-in's CORS and range behavior is assumed, not checked against Supabase.
+
+| File (median ms) | Before: page 1 | After: picture of page 1 | After: page 1 | After, pointer resting 300 ms first: page 1 |
+| --- | ---: | ---: | ---: | ---: |
+| 1 page, 0.1 MB | 688 | 241 | **541** | **287** |
+| 30 pages, 2.5 MB | 1,129 | 238 | **981** | **849** |
+| 150 pages, 12.3 MB (pages one by one) | 2,963 | 229 | 2,897 | 2,467 |
+| 150 pages, 12.3 MB (grouped) | 2,914 | 239 | **708** | **397** |
+
+(The 150-page one-by-one row and the → / ← numbers are from the run before the last change, which starts pdf.js beside the link requests; that change took 100–140 ms off the other cold rows: 680 → 541, 1,108 → 981, 822 → 708.)
+
+Moving with → after a file has been shown 1.5 s: the 30-page file 22 ms, the grouped 150-page file 331 ms; back with ← 16 ms (before: a full open each time). One pdf.js worker after ten moves (before: one more per PDF opened, never closed; the before run of the moves part was skipped with `--no-moves` because its leaked documents with every page drawn ran Chrome out of memory on this machine).
+
+What it doesn't fix: for a typical export (page dictionaries spread through the file) pdf.js's opening walk reads most of the file, so page 1 itself comes about as fast as before — the picture of page 1 at ~0.24 s is what people see sooner. A one-page PDF's thumbnail (~200 KB) is more bytes than the file. Reopening a file whose document was already closed (more than three opened since) reads it again: Chrome didn't reuse the range responses from its cache in this setup. Unit tests: `apps/web/tests/unit/dec3-b47-pdf-speed-*.test.ts(x)`.
+
 ## Deferred
 
 Deferred: none.

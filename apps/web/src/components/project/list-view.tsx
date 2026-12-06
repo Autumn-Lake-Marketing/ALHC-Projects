@@ -879,6 +879,7 @@ export function ListView({
                 projectId={projectId}
                 sectionId={group.target.sectionId}
                 tasks={tasksInSection(group.target.sectionId)}
+                serverCopy={serverTasks}
                 position="top"
                 variant="row"
                 indent={NAME_INDENT[who].title}
@@ -948,6 +949,8 @@ export function ListView({
                 projectId={projectId}
                 sectionId={group.target.sectionId}
                 tasks={tasksInSection(group.target.sectionId)}
+                serverCopy={serverTasks}
+                morePages={(group.total ?? group.tasks.length) > visibleTasks(group).length}
                 position="bottom"
                 variant="row"
                 indent={NAME_INDENT[who].title}

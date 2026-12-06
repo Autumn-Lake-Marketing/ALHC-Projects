@@ -3,6 +3,33 @@
 // What an approver decides on a request.
 export type ApprovalDecision = "approved" | "changes_requested" | "rejected";
 
+// Dec 3 batch 47 (notes 5, 8): a team approver's comment pinned on one of the round's files (a point on an
+// image or a PDF page, or a moment of a video), sent with the decision (submit_approval_review).
+export type ApproverPinInput = {
+  attachmentId: string;
+  page: number | null;
+  x: number | null;
+  y: number | null;
+  time: number | null;
+  body: string;
+};
+
+// A saved team approver's pin, as the Review tab reads it (approval_round_pins; RLS: the task's Viewers+).
+export type TeamPin = {
+  id: string;
+  roundId: string;
+  requestId: string;
+  attachmentId: string;
+  authorId: string;
+  number: number;
+  page: number | null;
+  x: number | null;
+  y: number | null;
+  time: number | null;
+  body: string;
+  createdAt: string;
+};
+
 // What happens once an approval task is approved.
 export type ApprovalFollowUp = "complete" | "move_section" | "notify";
 

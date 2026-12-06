@@ -6,4 +6,13 @@
 export type SlackChannelInput = { id: string; name: string; is_private: boolean };
 
 // Who the bot token belongs to (auth.test).
-export type SlackIdentity = { teamId: string | null; teamName: string | null; botUserId: string | null };
+// Dec 3 batch 47: plus the token's scopes (auth.test's x-oauth-scopes header; null when Slack didn't say).
+export type SlackIdentity = {
+  teamId: string | null;
+  teamName: string | null;
+  botUserId: string | null;
+  scopes?: string[] | null;
+};
+
+// Dec 3 batch 47 (note 15): a person found in Slack by email (users.lookupByEmail), to send a link code to.
+export type SlackMemberInput = { slackUserId: string; slackTeamId: string; displayName: string | null; email: string | null };

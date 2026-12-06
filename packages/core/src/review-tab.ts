@@ -13,6 +13,7 @@ import type { ApprovalRound, TaskApproval, TaskAttachment, TaskComment } from ".
 import type { ReviewPin, TaskReviewRound } from "./review-checks";
 import type { ApprovalTrack, TrackState } from "./approval-track";
 import { parseDecisionNote } from "./approval-feedback";
+import type { TeamPin } from "./api/approvals/model";
 
 export type ReviewTabFile = {
   attachmentId: string;
@@ -24,39 +25,113 @@ export type ReviewTabFile = {
   outsideRoundId: string | null;
 };
 
-// The files the tab shows: the latest team round's files (the task's attachments still there), else the
-// latest outside round's. Each is linked to the latest outside round that holds the same attachment.
-export function reviewTabFiles(
-  teamRounds: readonly Pick<ApprovalRound, "attachmentIds">[],
+// The newest outside round that holds `attachmentId` (its asset: pins point at it), else nulls.
+function outsideAssetFor(
   outsideRounds: readonly Pick<TaskReviewRound, "id" | "assets">[],
-  attachments: readonly Pick<TaskAttachment, "id" | "fileName" | "contentType" | "sizeBytes">[],
-): ReviewTabFile[] {
-  const outsideFor = (attachmentId: string) => {
-    for (const round of outsideRounds) {
-      const asset = round.assets.find((a) => a.attachmentId === attachmentId);
-      if (asset) return { outsideAssetId: asset.id, outsideRoundId: round.id };
-    }
-    return { outsideAssetId: null, outsideRoundId: null };
-  };
-  const team = teamRounds.find((r) => r.attachmentIds.length > 0);
-  if (team) {
-    const byId = new Map(attachments.map((a) => [a.id, a] as const));
-    const files = team.attachmentIds.flatMap((id) => {
-      const a = byId.get(id);
-      return a ? [{ attachmentId: a.id, name: a.fileName, contentType: a.contentType, size: a.sizeBytes, ...outsideFor(a.id) }] : [];
-    });
-    if (files.length) return files;
+  attachmentId: string,
+): { outsideAssetId: string | null; outsideRoundId: string | null } {
+  for (const round of outsideRounds) {
+    const asset = round.assets.find((a) => a.attachmentId === attachmentId);
+    if (asset) return { outsideAssetId: asset.id, outsideRoundId: round.id };
   }
-  const outside = outsideRounds.find((r) => r.assets.length > 0);
-  if (!outside) return [];
-  return outside.assets.map((a) => ({
+  return { outsideAssetId: null, outsideRoundId: null };
+}
+
+type TabAttachment = Pick<TaskAttachment, "id" | "fileName" | "contentType" | "sizeBytes">;
+
+// A team round's files (the task's attachments still there), each linked to the newest outside round
+// that holds the same attachment.
+function teamRoundFiles(
+  round: Pick<ApprovalRound, "attachmentIds">,
+  outsideRounds: readonly Pick<TaskReviewRound, "id" | "assets">[],
+  attachments: readonly TabAttachment[],
+): ReviewTabFile[] {
+  const byId = new Map(attachments.map((a) => [a.id, a] as const));
+  return round.attachmentIds.flatMap((id) => {
+    const a = byId.get(id);
+    return a ? [{ attachmentId: a.id, name: a.fileName, contentType: a.contentType, size: a.sizeBytes, ...outsideAssetFor(outsideRounds, a.id) }] : [];
+  });
+}
+
+function outsideRoundFiles(round: Pick<TaskReviewRound, "id" | "assets">): ReviewTabFile[] {
+  return round.assets.map((a) => ({
     attachmentId: a.attachmentId,
     name: a.name,
     contentType: a.contentType,
     size: a.size,
     outsideAssetId: a.id,
-    outsideRoundId: outside.id,
+    outsideRoundId: round.id,
   }));
+}
+
+// The files the tab shows: the latest team round's files (the task's attachments still there), else the
+// latest outside round's. Each is linked to the latest outside round that holds the same attachment.
+export function reviewTabFiles(
+  teamRounds: readonly Pick<ApprovalRound, "attachmentIds">[],
+  outsideRounds: readonly Pick<TaskReviewRound, "id" | "assets">[],
+  attachments: readonly TabAttachment[],
+): ReviewTabFile[] {
+  const team = teamRounds.find((r) => r.attachmentIds.length > 0);
+  if (team) {
+    const files = teamRoundFiles(team, outsideRounds, attachments);
+    if (files.length) return files;
+  }
+  const outside = outsideRounds.find((r) => r.assets.length > 0);
+  return outside ? outsideRoundFiles(outside) : [];
+}
+
+// Batch 47 (note 10): the key of the round reviewTabFiles shows ("team:<round id>" / "outside:<review id>"),
+// so the tab can tell when an older round is on screen; null when it shows nothing.
+export function latestRoundKey(
+  teamRounds: readonly Pick<ApprovalRound, "id" | "attachmentIds">[],
+  outsideRounds: readonly Pick<TaskReviewRound, "id" | "assets">[],
+  attachments: readonly TabAttachment[],
+): string | null {
+  const team = teamRounds.find((r) => r.attachmentIds.length > 0);
+  if (team && teamRoundFiles(team, outsideRounds, attachments).length) return `team:${team.id}`;
+  const outside = outsideRounds.find((r) => r.assets.length > 0);
+  return outside ? `outside:${outside.id}` : null;
+}
+
+// "team:<id>" / "outside:<id>" (a history point, a file chip's round) read back; anything else is null.
+export function parseRoundKey(key: string | null | undefined): { role: "team" | "outside"; id: string } | null {
+  const match = key ? /^(team|outside):([0-9a-zA-Z-]+)$/.exec(key) : null;
+  return match ? { role: match[1] as "team" | "outside", id: match[2] } : null;
+}
+
+// Batch 47 (notes 6a, 9, 10): the files of one round, by its key (a file chip or a history point opens
+// it). No key, a key of a round that isn't there (any more), or a round with no files left (sent with final
+// text only, or its files removed since) is the default (reviewTabFiles).
+export function reviewTabFilesFor(
+  roundKey: string | null | undefined,
+  teamRounds: readonly Pick<ApprovalRound, "id" | "attachmentIds">[],
+  outsideRounds: readonly Pick<TaskReviewRound, "id" | "assets">[],
+  attachments: readonly TabAttachment[],
+): ReviewTabFile[] {
+  return reviewTabShown(roundKey, teamRounds, outsideRounds, attachments).files;
+}
+
+// The round the Review tab shows for a requested key, and its files: the requested round when it has files,
+// else the latest round with files (latestRoundKey / reviewTabFiles). `key` is what the tab compares with
+// latestRoundKey to say "an older version" — so a text-only round (no files to show) never reads as an older
+// round on screen while the latest round's files are what's drawn.
+export function reviewTabShown(
+  roundKey: string | null | undefined,
+  teamRounds: readonly Pick<ApprovalRound, "id" | "attachmentIds">[],
+  outsideRounds: readonly Pick<TaskReviewRound, "id" | "assets">[],
+  attachments: readonly TabAttachment[],
+): { key: string | null; files: ReviewTabFile[] } {
+  const parsed = parseRoundKey(roundKey);
+  let files: ReviewTabFile[] = [];
+  if (parsed?.role === "team") {
+    const round = teamRounds.find((r) => r.id === parsed.id);
+    if (round) files = teamRoundFiles(round, outsideRounds, attachments);
+  } else if (parsed?.role === "outside") {
+    const round = outsideRounds.find((r) => r.id === parsed.id);
+    if (round) files = outsideRoundFiles(round);
+  }
+  if (parsed && files.length) return { key: `${parsed.role}:${parsed.id}`, files };
+  return { key: latestRoundKey(teamRounds, outsideRounds, attachments), files: reviewTabFiles(teamRounds, outsideRounds, attachments) };
 }
 
 // A reviewer's state on one file: approved ✓ · feedback (asked for changes on it) · pending (their round is
@@ -116,7 +191,8 @@ export type FileComment = {
   key: string;
   // "comment": a teammate's comment posted from the Review tab's box ("<file name>: …" in the task's comments).
   role: "team" | "outside" | "comment";
-  // Team notes are numbered 1, 2, 3 on this file (oldest first); outside pins keep their own numbers.
+  // Team notes are numbered 1, 2, 3 on this file (oldest first); pins (outside, and the team's since batch 47)
+  // keep their own numbers.
   number: number;
   authorId: string | null;
   authorName: string;
@@ -124,11 +200,61 @@ export type FileComment = {
   round: number | null;
   text: string;
   pin: Pick<ReviewPin, "page" | "x" | "y" | "time"> | null;
+  // A team row's approval request (its note line, its pin, or its overall message): the round it was said in,
+  // and what a "team:<request id>" link (a feedback pill) lights up.
+  requestId?: string;
 };
 
 // The task comment the Review tab's box posts for a file (so it reads on its own in the task's comments).
 export function fileCommentBody(fileName: string, text: string): string {
   return `${fileName}: ${text}`;
+}
+
+// Batch 47 (note 6a): the file a task comment posted from the Review tab is about ("<file name>: …"), and
+// the rest of its text. `files` in order of preference (the Review tab's current files first, then the
+// task's other files, newest first): the longest name that starts the comment wins, the first of equal
+// names. Names shorter than 3 characters never match (the same rule as a file chip in a task's name).
+export function fileCommentTarget<T extends { name: string }>(body: string, files: readonly T[]): { file: T; rest: string } | null {
+  if (!body) return null;
+  const candidates = files
+    .map((file, order) => ({ file, order, prefix: fileCommentBody(file.name, "") }))
+    .filter((c) => c.file.name.trim().length >= 3)
+    .sort((a, b) => b.file.name.length - a.file.name.length || a.order - b.order);
+  const hit = candidates.find((c) => body.startsWith(c.prefix));
+  return hit ? { file: hit.file, rest: body.slice(hit.prefix.length) } : null;
+}
+
+// Batch 47 (note 6a): the "Feedback:" lines of an outside reviewer's answer (the comment review_check_decide
+// writes: "1. <file name>[, page 2][ at 0:12]: <pin>"). The number is the pin's (outsidePinKey). `fileNames`
+// (the round's files) lets a name holding ": " or ", page" be read whole; without a match the name runs to
+// the first ": ". A pin's text that ran over several lines stays with it; a blank line ends the list.
+export type OutsideFeedbackLine = { number: number; fileName: string; where: string; text: string };
+
+const WHERE = /^((?:, page \d+)?(?: at [\d:]+)?): /;
+
+export function outsideFeedbackLines(body: string, fileNames: readonly string[] = []): OutsideFeedbackLine[] {
+  const lines = body.replace(/\r\n?/g, "\n").split("\n");
+  const start = lines.findIndex((line) => line.trim() === "Feedback:");
+  if (start < 0) return [];
+  const names = [...fileNames].sort((a, b) => b.length - a.length);
+  const out: OutsideFeedbackLine[] = [];
+  for (const line of lines.slice(start + 1)) {
+    if (!line.trim()) break;
+    const head = /^(\d+)\. (.*)$/.exec(line);
+    if (!head) {
+      if (out.length) out[out.length - 1].text += `\n${line}`;
+      continue;
+    }
+    const rest = head[2];
+    const known = names.find((n) => rest.startsWith(n) && WHERE.test(rest.slice(n.length)));
+    const fileName = known ?? /^(.+?)(?:, page \d+)?(?: at [\d:]+)?: /.exec(rest)?.[1];
+    if (!fileName) continue;
+    const after = rest.slice(fileName.length);
+    const where = WHERE.exec(after);
+    if (!where) continue;
+    out.push({ number: Number(head[1]), fileName, where: where[1].replace(/^, /, "").trim(), text: after.slice(where[0].length) });
+  }
+  return out;
 }
 
 // The comments on one file: every team approver's note on it (each decided round, oldest first), the
@@ -142,9 +268,15 @@ export function fileComments(
     nameOf: (id: string) => string;
     roundFileNames: (round: Pick<ApprovalRound, "attachmentIds">) => string[];
     comments?: readonly Pick<TaskComment, "id" | "authorId" | "body" | "createdAt" | "deleted">[];
+    // Dec 3 batch 47: the team approvers' pins (approval_round_pins). Each pin on this file is its own row with
+    // its place on the file; the decision note's line for the same approver and file (their pins joined) is
+    // then left out, so nothing shows twice.
+    teamPins?: readonly Pick<TeamPin, "id" | "requestId" | "attachmentId" | "authorId" | "number" | "page" | "x" | "y" | "time" | "body">[];
   },
 ): FileComment[] {
   const team: FileComment[] = [];
+  const pinsOnFile = (options.teamPins ?? []).filter((p) => p.attachmentId === file.attachmentId);
+  const pinnedRequests = new Set(pinsOnFile.map((p) => p.requestId));
   for (const round of [...teamRounds].sort((a, b) => a.number - b.number)) {
     if (!round.attachmentIds.includes(file.attachmentId)) continue;
     const names = options.roundFileNames(round);
@@ -152,18 +284,49 @@ export function fileComments(
       .filter((r): r is TaskApproval => r.status === "approved" || r.status === "changes_requested" || r.status === "rejected")
       .sort((a, b) => (a.decidedAt ?? "").localeCompare(b.decidedAt ?? ""));
     for (const request of decided) {
-      const line = request.decisionNote ? parseDecisionNote(request.decisionNote, names).files.find((f) => f.name === file.name) : undefined;
-      if (!line || line.approved || !line.text.trim()) continue;
-      team.push({
-        key: `team:${request.id}`,
-        role: "team",
-        number: team.length + 1,
-        authorId: request.approverId,
-        authorName: options.nameOf(request.approverId),
-        round: round.number,
-        text: line.text.trim(),
-        pin: null,
-      });
+      for (const pin of pinsOnFile.filter((p) => p.requestId === request.id).sort((a, b) => a.number - b.number)) {
+        team.push({
+          key: teamPinKey(pin.id),
+          role: "team",
+          number: pin.number,
+          authorId: pin.authorId,
+          authorName: options.nameOf(pin.authorId),
+          round: round.number,
+          text: pin.body,
+          pin: { page: pin.page, x: pin.x, y: pin.y, time: pin.time },
+          requestId: request.id,
+        });
+      }
+      const parsed = request.decisionNote ? parseDecisionNote(request.decisionNote, names) : null;
+      const line = pinnedRequests.has(request.id) ? undefined : parsed?.files.find((f) => f.name === file.name);
+      if (line && !line.approved && line.text.trim()) {
+        team.push({
+          key: `team:${request.id}`,
+          role: "team",
+          number: team.length + 1,
+          authorId: request.approverId,
+          authorName: options.nameOf(request.approverId),
+          round: round.number,
+          text: line.text.trim(),
+          pin: null,
+          requestId: request.id,
+        });
+      }
+      // The approver's message for the whole round ("What needs to change?"), shown with each of its files:
+      // a Request changes without pins has nothing else to show here (Dec 3 batch 47).
+      if (parsed?.overall && request.status !== "approved") {
+        team.push({
+          key: `teamnote:${request.id}`,
+          role: "team",
+          number: team.length + 1,
+          authorId: request.approverId,
+          authorName: options.nameOf(request.approverId),
+          round: round.number,
+          text: parsed.overall,
+          pin: null,
+          requestId: request.id,
+        });
+      }
     }
   }
   const outside: FileComment[] = [];
@@ -225,74 +388,82 @@ function joinNames(names: string[], word: "and" | "or"): string {
   return `${names.slice(0, -1).join(", ")} ${word} ${names[names.length - 1]}`;
 }
 
+const firstWord = (name: string) => name.trim().split(/\s+/)[0] || name;
+
+// A team round's outcome in plain words ("Waiting on Sam", "Changes requested by Sam", …) and its color.
+// Shared by the merged rounds and the version timeline (version-timeline.ts), so both say the same.
+export function teamRoundStatus(
+  r: Pick<ApprovalRound, "status" | "mode" | "closedReason" | "requests">,
+  nameOf: (id: string) => string,
+): { status: string; tone: RoundTone } {
+  const by = (status: TaskApproval["status"]) => r.requests.filter((q) => q.status === status).map((q) => firstWord(nameOf(q.approverId)));
+  if (r.status === "pending") {
+    const waiting = by("pending");
+    return { status: waiting.length ? `Waiting on ${joinNames(waiting, r.mode === "all" ? "and" : "or")}` : "Waiting for approval", tone: "blue" };
+  }
+  if (r.status === "approved") {
+    const who = by("approved");
+    return { status: who.length ? `Approved by ${joinNames(who, "and")}` : "Approved", tone: "green" };
+  }
+  if (r.status === "changes_requested") {
+    const who = by("changes_requested");
+    return { status: who.length ? `Changes requested by ${joinNames(who, "and")}` : "Changes requested", tone: "amber" };
+  }
+  if (r.status === "rejected") {
+    const who = by("rejected");
+    return { status: who.length ? `Rejected by ${joinNames(who, "and")}` : "Rejected", tone: "red" };
+  }
+  return { status: r.closedReason === "outside_changes" ? "Ended: outside reviewer asked for changes" : "Withdrawn", tone: "grey" };
+}
+
+// The outside reviewer's first name (or the start of their address).
+export function outsideReviewerName(r: Pick<TaskReviewRound, "recipientName" | "recipientEmail">): string {
+  return firstWord(r.recipientName?.trim() || r.recipientEmail.split("@")[0]);
+}
+
+// An outside round's outcome in plain words and its color.
+export function outsideRoundStatus(r: Pick<TaskReviewRound, "status" | "recipientName" | "recipientEmail">): { status: string; tone: RoundTone } {
+  const reviewer = outsideReviewerName(r);
+  const status =
+    r.status === "pending"
+      ? `Waiting on ${reviewer}`
+      : r.status === "approved"
+        ? `Approved by ${reviewer}`
+        : r.status === "changes_requested"
+          ? `Changes requested by ${reviewer}`
+          : r.status === "superseded"
+            ? "Replaced by a newer round"
+            : "Withdrawn";
+  const tone: RoundTone = r.status === "pending" ? "amber" : r.status === "approved" ? "green" : r.status === "changes_requested" ? "amber" : "grey";
+  return { status, tone };
+}
+
 // The team's rounds and the outside reviewer's rounds in one list, newest first.
 export function mergeReviewRounds(
   teamRounds: readonly ApprovalRound[],
   outsideRounds: readonly Pick<TaskReviewRound, "id" | "round" | "status" | "createdAt" | "senderId" | "assets" | "recipientName" | "recipientEmail">[],
   nameOf: (id: string) => string,
 ): MergedRound[] {
-  const first = (name: string) => name.trim().split(/\s+/)[0] || name;
-  const team: MergedRound[] = teamRounds.map((r) => {
-    const by = (status: TaskApproval["status"]) => r.requests.filter((q) => q.status === status).map((q) => first(nameOf(q.approverId)));
-    let status: string;
-    let tone: RoundTone;
-    if (r.status === "pending") {
-      const waiting = by("pending");
-      status = waiting.length ? `Waiting on ${joinNames(waiting, r.mode === "all" ? "and" : "or")}` : "Waiting for approval";
-      tone = "blue";
-    } else if (r.status === "approved") {
-      const who = by("approved");
-      status = who.length ? `Approved by ${joinNames(who, "and")}` : "Approved";
-      tone = "green";
-    } else if (r.status === "changes_requested") {
-      const who = by("changes_requested");
-      status = who.length ? `Changes requested by ${joinNames(who, "and")}` : "Changes requested";
-      tone = "amber";
-    } else if (r.status === "rejected") {
-      const who = by("rejected");
-      status = who.length ? `Rejected by ${joinNames(who, "and")}` : "Rejected";
-      tone = "red";
-    } else {
-      status = r.closedReason === "outside_changes" ? "Ended: outside reviewer asked for changes" : "Withdrawn";
-      tone = "grey";
-    }
-    return {
-      key: `team:${r.id}`,
-      role: "team",
-      number: r.number,
-      sentAt: r.sentAt,
-      sentBy: r.sentBy,
-      fileCount: r.attachmentIds.length,
-      status,
-      tone,
-      open: r.status === "pending",
-    };
-  });
-  const outside: MergedRound[] = outsideRounds.map((r) => {
-    const reviewer = first(r.recipientName?.trim() || r.recipientEmail.split("@")[0]);
-    const status =
-      r.status === "pending"
-        ? `Waiting on ${reviewer}`
-        : r.status === "approved"
-          ? `Approved by ${reviewer}`
-          : r.status === "changes_requested"
-            ? `Changes requested by ${reviewer}`
-            : r.status === "superseded"
-              ? "Replaced by a newer round"
-              : "Withdrawn";
-    const tone: RoundTone = r.status === "pending" ? "amber" : r.status === "approved" ? "green" : r.status === "changes_requested" ? "amber" : "grey";
-    return {
-      key: `outside:${r.id}`,
-      role: "outside",
-      number: r.round,
-      sentAt: r.createdAt,
-      sentBy: r.senderId,
-      fileCount: r.assets.length,
-      status,
-      tone,
-      open: r.status === "pending",
-    };
-  });
+  const team: MergedRound[] = teamRounds.map((r) => ({
+    key: `team:${r.id}`,
+    role: "team",
+    number: r.number,
+    sentAt: r.sentAt,
+    sentBy: r.sentBy,
+    fileCount: r.attachmentIds.length,
+    ...teamRoundStatus(r, nameOf),
+    open: r.status === "pending",
+  }));
+  const outside: MergedRound[] = outsideRounds.map((r) => ({
+    key: `outside:${r.id}`,
+    role: "outside",
+    number: r.round,
+    sentAt: r.createdAt,
+    sentBy: r.senderId,
+    fileCount: r.assets.length,
+    ...outsideRoundStatus(r),
+    open: r.status === "pending",
+  }));
   return [...team, ...outside].sort((a, b) => b.sentAt.localeCompare(a.sentAt) || (a.role === "team" ? -1 : 1));
 }
 
@@ -392,14 +563,18 @@ export type NextStepFacts = {
   canActOnApproval: boolean;
   // The viewer may choose the approvers (an Editor, the task not completed): the setup's own gate.
   canChangeApprovers: boolean;
-  // The team round's changes / rejection is waiting to be marked read.
-  paused: boolean;
+  // Deprecated (Dec 3 batch 47, note 11): the changes / rejection wasn't sent again yet. No longer changes
+  // the next step (there's no "Mark feedback read" step); kept so older callers still type-check.
+  paused?: boolean;
   // First names of the approvers who asked for changes / rejected on the latest team round.
   teamDeciders: string[];
   // First name of the task's assignee, or null.
   assigneeName: string | null;
   // Files in the viewer's open team round (0 = a round with only text).
   fileCount: number;
+  // Dec 3 batch 47 (note 6b): the viewer sent the open team round, so they wait like everyone else (they
+  // never decide on it; their notes go in as comments).
+  sentByMe?: boolean;
 };
 
 function andNames(names: string[]): string {
@@ -454,9 +629,7 @@ export function reviewNextStep(
   if (team && (team.state === "changes" || team.state === "rejected")) {
     const who = facts.teamDeciders.length ? andNames(facts.teamDeciders) : "The team";
     const verb = team.state === "rejected" ? "rejected this round" : "asked for changes";
-    if (facts.canActOnApproval && facts.paused) {
-      return { role: "team", tone: team.state === "rejected" ? "red" : "blue", text: `${who} ${verb}. Read the feedback, then upload a new version.`, action: { kind: "open_block", role: "team", label: "Mark feedback read" } };
-    }
+    // Dec 3 batch 47 (note 11): no "Mark feedback read" step: sending again marks it read (old paused tasks too).
     return {
       role: "team",
       tone: team.state === "rejected" ? "red" : "blue",
@@ -500,11 +673,14 @@ export function reviewNextStep(
 
   if (team?.state === "current") {
     const teamText = team.status.replace(/^Waiting on /, "");
+    // Dec 3 batch 47 (note 6b): whoever sent the round waits too, and is told it's theirs.
+    const sent = facts.sentByMe && track.round ? `You sent round ${track.round}. ` : "";
     if (track.order === "parallel" && outsideWaiting) {
-      return { role: "team", tone: "blue", text: `Waiting on ${teamText} and ${outsideFirst} to review.`, action: null };
+      return { role: "team", tone: "blue", text: `${sent}Waiting on ${teamText} and ${outsideFirst} to review.`, action: null };
     }
     const after = outside?.state === "locked" ? ` ${outsideFirst} gets it after that.` : "";
-    return { role: "team", tone: "blue", text: team.status.startsWith("Waiting on ") ? `Waiting on ${teamText} to approve.${after}` : `${team.status}.${after}`, action: null };
+    const waiting = team.status.startsWith("Waiting on ") ? `Waiting on ${teamText} to approve.${after}` : `${team.status}.${after}`;
+    return { role: "team", tone: "blue", text: `${sent}${waiting}`, action: null };
   }
   if (outsideWaiting) {
     return { role: "outside", tone: "amber", text: `Waiting on ${outsideFirst} to review.`, action: null };
@@ -545,10 +721,28 @@ export function outsidePinKey(roundId: string, pinNumber: number): string {
   return `outside:${roundId}:${pinNumber}`;
 }
 
-export type ReviewHighlight = { key: string; from: "pin" | "comment" } | null;
+// Dec 3 batch 47: the same for a team approver's saved pin.
+export function teamPinKey(pinId: string): string {
+  return `teampin:${pinId}`;
+}
+
+// "link" (batch 47): arrived from a file chip elsewhere (a comment, a task name, the history); it may point
+// at a comment without a pin.
+export type ReviewHighlight = { key: string; from: "pin" | "comment" | "link" } | null;
+
+// The row a link's highlight key points at on the shown file. A feedback pill asks for "team:<request id>"
+// (that approver's note on the file); since batch 47 a decision with pins shows its pins (teampin:<pin id>)
+// instead of the note line, and a message-only decision its round message (teamnote:<request id>) — so the
+// request's first row on the file stands in. Anything else is the key itself when a row has it, else null.
+export function resolveHighlightKey(key: string, comments: readonly Pick<FileComment, "key" | "role" | "requestId">[]): string | null {
+  if (comments.some((c) => c.key === key)) return key;
+  const requestId = key.startsWith("team:") ? key.slice("team:".length) : null;
+  if (!requestId) return null;
+  return comments.find((c) => c.role === "team" && c.requestId === requestId)?.key ?? null;
+}
 
 // Clicking a pin or a comment highlights the pair; clicking the highlighted one again lets go (so does Esc).
-export function toggleHighlight(current: ReviewHighlight, key: string, from: "pin" | "comment"): ReviewHighlight {
+export function toggleHighlight(current: ReviewHighlight, key: string, from: "pin" | "comment" | "link"): ReviewHighlight {
   return current?.key === key ? null : { key, from };
 }
 

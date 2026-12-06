@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { useConfirm } from "@/components/confirm";
 import { useServerAction } from "@/components/toast";
 import {
@@ -51,7 +51,7 @@ function SlackChannelSetting({
   return (
     <section className="rounded-lg border border-zinc-200 p-5" aria-labelledby="slack-heading">
       <h2 id="slack-heading" className="text-sm font-semibold text-zinc-900">
-        Slack
+        Slack for automations
       </h2>
       <p className="mt-1 text-sm text-zinc-600">
         Where this project’s <span className="font-medium text-zinc-900">Send Slack message</span> automations post
@@ -108,16 +108,20 @@ export function IntegrationsSettings({
   projectId,
   initial,
   slack = NO_SLACK,
+  projectChannel = null,
 }: {
   projectId: string;
   initial: ProjectIntegrations;
   // Nov 2 notes (batch 14, 105): the workspace's Slack connection and channels (Admin console → Integrations).
   slack?: SlackSettings;
+  // Dec 3 batch 47 (note 16): the project's own channel card, drawn first.
+  projectChannel?: ReactNode;
 }) {
   const [settings, setSettings] = useState(initial);
 
   return (
     <div className="mx-auto max-w-3xl space-y-6 px-gutter py-5">
+      {projectChannel}
       <SlackChannelSetting projectId={projectId} slack={slack} current={settings.slackDestination ?? null} legacyWebhook={settings.slackWebhook} />
 
       <section className="rounded-lg border border-zinc-200 p-5" aria-labelledby="webhook-heading">
