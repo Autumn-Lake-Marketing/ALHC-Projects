@@ -15,7 +15,8 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: { default: "ALHC Projects", template: "%s · ALHC Projects" },
+  // Dec 9 rule: a tab title is "App – Page" (just the app name on the home page). Pages set the page part.
+  title: { default: "ALHC Projects", template: "ALHC Projects – %s" },
   description: "Projects, sections, and tasks for the ALHC team.",
 };
 
