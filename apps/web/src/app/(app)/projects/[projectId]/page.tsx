@@ -1,7 +1,9 @@
+import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { ProjectViewPage, queryString } from "@/components/project/project-view-page";
 import { CanonicalUrl } from "@/components/shell/canonical-url";
 import { loadAppShell, loadProjectFrame } from "@/lib/screen-loaders";
+import { isUuid } from "@alhc/core/ids";
 import { openingView } from "@alhc/core/views";
 
 // Opens the project on its default view (Owners pick it; else the first tab), or on the viewer's own
@@ -9,6 +11,14 @@ import { openingView } from "@alhc/core/views";
 // Nov 3 notes (batch 18, 135): the view is rendered right here (the address bar then moves to
 // /projects/<id>/views/<view> on the client) instead of a redirect, which made every project open two
 // server renders in a row.
+// Dec 9 tab titles: the project's name (the view shows in the address bar once it opens).
+export async function generateMetadata({ params }: PageProps<"/projects/[projectId]">): Promise<Metadata> {
+  const { projectId } = await params;
+  if (!isUuid(projectId)) return { title: "Project" };
+  const frame = await loadProjectFrame(projectId);
+  return { title: frame.project?.name ?? "Project" };
+}
+
 export default async function ProjectIndex({ params, searchParams }: PageProps<"/projects/[projectId]">) {
   const { projectId } = await params;
   // Nov 4 notes (batch 22, M1): the frame and the shell (already read by the layouts) have all of it.
