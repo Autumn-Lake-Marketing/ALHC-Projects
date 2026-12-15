@@ -14,7 +14,8 @@ import { permissionsFor } from "@alhc/core/permissions";
 import { getViewerTimeZone } from "@/lib/timezone";
 import { todayIn } from "@alhc/core/workload";
 
-export const metadata: Metadata = { title: "Home" };
+// Dec 9 rule: just the app name on the home page.
+export const metadata: Metadata = { title: { absolute: "ALHC Projects" } };
 
 // Home (Nov 1 notes, batch 9b, item 65): a personal view for everyone — the greeting with what's due,
 // a checkable Today list (the My tasks checklist's Overdue and Today), Needs you (approvals, mentions,
