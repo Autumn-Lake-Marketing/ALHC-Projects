@@ -149,12 +149,12 @@ test("requester emails and a teammate approval email share the brand", () => {
   });
 });
 
-test("the logo falls back to the hosted app, and a set workspace sender name wins", () => {
+test("the logo falls back to the brand site, and a set workspace sender name wins", () => {
   withSite(undefined, () => {
-    assert.equal(publicSiteUrl(), "https://alhc-projects.vercel.app");
-    assert.equal(brandLogoUrl(), "https://alhc-projects.vercel.app/brand/logo-horizontal.png");
+    assert.equal(publicSiteUrl(), "https://projects.autumnlakemarketing.com");
+    assert.equal(brandLogoUrl(), "https://brand.autumnlakemarketing.com/brand/display/alhc-logo-horizontal-display.png");
     const email = renderEmail(row({ template: "form_confirmation", payload: { form_title: "Brief", task_title: "Logo" } }));
-    assert.ok(email.html.includes('src="https://alhc-projects.vercel.app/brand/logo-horizontal.png"'));
+    assert.ok(email.html.includes('src="https://brand.autumnlakemarketing.com/brand/display/alhc-logo-horizontal-display.png"'));
   });
 
   const saved = { from: process.env.EMAIL_FROM, noReply: process.env.EMAIL_FROM_NOREPLY };

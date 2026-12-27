@@ -9,7 +9,7 @@ use url::Url;
 
 /// The hosted web app. A build can point elsewhere with `ALHC_APP_URL` (e.g. `http://localhost:3000`
 /// while developing the web app); it must be https, or http on this computer.
-pub const DEFAULT_APP_URL: &str = "https://alhc-projects.vercel.app";
+pub const DEFAULT_APP_URL: &str = "https://projects.autumnlakemarketing.com";
 
 /// The app's Supabase project (the web app's `NEXT_PUBLIC_SUPABASE_URL`): `/attachments/<id>` and the
 /// review routes redirect to short-lived signed file URLs there. `ALHC_SUPABASE_URL` overrides it.
@@ -122,7 +122,7 @@ impl Policy {
         same_site(url, &self.storage) && url.path().starts_with(SIGNED_FILE_PATH)
     }
 
-    /// The app's origin as pages write it (`https://alhc-projects.vercel.app`, no slash).
+    /// The app's origin as pages write it (`https://projects.autumnlakemarketing.com`, no slash).
     pub fn app_origin(&self) -> String {
         self.app.origin().ascii_serialization()
     }
@@ -281,14 +281,14 @@ mod tests {
     #[test]
     fn app_and_supabase_urls_must_be_https_origins() {
         let sb = DEFAULT_SUPABASE_URL;
-        assert!(Policy::new("https://alhc-projects.vercel.app", sb, &[]).is_ok());
-        assert!(Policy::new("https://alhc-projects.vercel.app/", sb, &[]).is_ok());
+        assert!(Policy::new("https://projects.autumnlakemarketing.com", sb, &[]).is_ok());
+        assert!(Policy::new("https://projects.autumnlakemarketing.com/", sb, &[]).is_ok());
         assert!(Policy::new("http://localhost:3000", "http://127.0.0.1:54321", &[]).is_ok());
         for bad in [
-            "http://alhc-projects.vercel.app",
-            "https://alhc-projects.vercel.app/login",
-            "https://alhc-projects.vercel.app/?x=1",
-            "https://user@alhc-projects.vercel.app",
+            "http://projects.autumnlakemarketing.com",
+            "https://projects.autumnlakemarketing.com/login",
+            "https://projects.autumnlakemarketing.com/?x=1",
+            "https://user@projects.autumnlakemarketing.com",
             "tauri://localhost",
             "file:///etc",
             "not a url",
@@ -296,7 +296,7 @@ mod tests {
             assert!(Policy::new(bad, sb, &[]).is_err(), "{bad}");
             assert!(Policy::new(DEFAULT_APP_URL, bad, &[]).is_err(), "{bad}");
         }
-        assert_eq!(policy().app_origin(), "https://alhc-projects.vercel.app");
+        assert_eq!(policy().app_origin(), "https://projects.autumnlakemarketing.com");
     }
 
     #[test]
@@ -305,10 +305,10 @@ mod tests {
         for u in [
             "tauri://localhost/index.html?open=alhc%3A%2F%2Finbox",
             "http://tauri.localhost/index.html",
-            "https://alhc-projects.vercel.app/",
-            "https://alhc-projects.vercel.app/projects/x?task=y",
-            "https://alhc-projects.vercel.app/login?next=%2Finbox",
-            "https://alhc-projects.vercel.app/signups",
+            "https://projects.autumnlakemarketing.com/",
+            "https://projects.autumnlakemarketing.com/projects/x?task=y",
+            "https://projects.autumnlakemarketing.com/login?next=%2Finbox",
+            "https://projects.autumnlakemarketing.com/signups",
             "about:blank",
             "about:srcdoc",
         ] {
@@ -324,9 +324,9 @@ mod tests {
     fn sign_up_and_password_reset_run_in_the_browser() {
         let p = policy();
         for u in [
-            "https://alhc-projects.vercel.app/signup",
-            "https://alhc-projects.vercel.app/signup?email=a%40b.c&next=%2Fprojects%2Fx",
-            "https://alhc-projects.vercel.app/forgot-password?expired=1",
+            "https://projects.autumnlakemarketing.com/signup",
+            "https://projects.autumnlakemarketing.com/signup?email=a%40b.c&next=%2Fprojects%2Fx",
+            "https://projects.autumnlakemarketing.com/forgot-password?expired=1",
         ] {
             assert_eq!(
                 p.navigation(&url(u), WindowKind::Main),
@@ -371,10 +371,10 @@ mod tests {
             "https://calendar.google.com/calendar/r?cid=webcal%3A%2F%2Fx",
             "https://app.asana.com/0/my-apps",
             "http://example.com/",
-            "https://alhc-projects.vercel.app.evil.example/",
-            "https://alhc-projects.vercel.app:8443/",
+            "https://projects.autumnlakemarketing.com.evil.example/",
+            "https://projects.autumnlakemarketing.com:8443/",
             "mailto:someone@example.com",
-            "webcal://alhc-projects.vercel.app/api/calendar/x.ics",
+            "webcal://projects.autumnlakemarketing.com/api/calendar/x.ics",
             "tel:+15551234567",
         ] {
             assert_eq!(
@@ -419,9 +419,9 @@ mod tests {
     fn app_pages_open_in_app_windows() {
         let p = policy();
         for u in [
-            "https://alhc-projects.vercel.app/attachments/x?preview=1",
-            "https://alhc-projects.vercel.app/forms/f",
-            "https://alhc-projects.vercel.app/approve/t",
+            "https://projects.autumnlakemarketing.com/attachments/x?preview=1",
+            "https://projects.autumnlakemarketing.com/forms/f",
+            "https://projects.autumnlakemarketing.com/approve/t",
         ] {
             assert_eq!(p.new_window(&url(u)), NewWindow::InApp, "{u}");
             assert_eq!(
@@ -455,7 +455,7 @@ mod tests {
         let p = policy();
         assert_eq!(
             p.app_path(&url(
-                "https://alhc-projects.vercel.app/projects/x/views/y?task=t#c"
+                "https://projects.autumnlakemarketing.com/projects/x/views/y?task=t#c"
             ))
             .as_deref(),
             Some("/projects/x/views/y?task=t#c")
@@ -505,6 +505,6 @@ mod tests {
     fn deep_links() {
         assert!(is_deep_link(&url("alhc://projects/x")));
         assert!(is_deep_link(&url("ALHC://projects/x")));
-        assert!(!is_deep_link(&url("https://alhc-projects.vercel.app/")));
+        assert!(!is_deep_link(&url("https://projects.autumnlakemarketing.com/")));
     }
 }

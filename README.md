@@ -207,7 +207,7 @@ Pull requests and pushes to `main` run the same checks in [`.github/workflows/ci
 `apps/desktop` is ALHC Projects for Mac and Windows: a [Tauri](https://v2.tauri.app) window around the hosted web app (online-only; the same sign-in, pages, and permissions), with `alhc://` links, native downloads, and menus. Why it's built that way: [docs/design/desktop.md](docs/design/desktop.md). It needs Rust 1.90+ and the platform's webview tools ([apps/desktop/README.md](apps/desktop/README.md)), then:
 
 ```bash
-npm run desktop:dev     # the app against https://alhc-projects.vercel.app (ALHC_APP_URL=http://localhost:3000 for `npm run dev`)
+npm run desktop:dev     # the app against https://projects.autumnlakemarketing.com (ALHC_APP_URL=http://localhost:3000 for `npm run dev`)
 npm run desktop:build   # an unsigned installer for this computer
 ```
 
@@ -431,7 +431,7 @@ A forwarded email becomes a task only when the forwarding token is current (a re
 Until Google OAuth is configured, the login page shows an email + password form with **Sign in** and **Sign up**. The allowlist works the same as with Google: after Supabase accepts the credentials, the app checks `is_allowlisted()`. If the email isn't allowlisted, the session is signed out and the denied screen is shown.
 
 1. In Supabase, open Authentication → Sign In / Providers → **Email**. Make sure it's **enabled**, and keep **Confirm email** turned on. Confirmation is what proves the person owns the inbox. Without it, anyone who knows an allowlisted address could sign up as that person first. `is_allowlisted()` also ignores unconfirmed users.
-2. Under Authentication → **URL Configuration**, set **Site URL** to the production URL (`https://alhc-projects.vercel.app`) and add `https://alhc-projects.vercel.app/**` and `http://localhost:3000/**` to **Redirect URLs**. Confirmation links go to `/auth/callback`, which applies the allowlist gate.
+2. Under Authentication → **URL Configuration**, set **Site URL** to the production URL (`https://projects.autumnlakemarketing.com`) and add `https://projects.autumnlakemarketing.com/**`, `https://alhc-projects.vercel.app/**` (the previous address, which still works) and `http://localhost:3000/**` to **Redirect URLs**. Confirmation links go to `/auth/callback`, which applies the allowlist gate.
 3. Create accounts in one of two ways:
    - **Sign up in the app.** Enter an allowlisted email and a password, then click **Sign up**. Supabase emails a confirmation link. Open it in the same browser, then sign in. If the link opens in another browser, you'll land on the login page with an error. The email is still confirmed, so just sign in. A non-allowlisted email can still confirm its address, but it's signed out at the callback and sent to the denied screen. It never holds a session in the app.
    - **Create the user in the dashboard** (most reliable). Supabase's built-in email sender only delivers to your organization's team members and is heavily rate-limited unless custom SMTP is set up. Open Authentication → Users → **Add user** → *Create new user*, enter the allowlisted email and a password, and tick **Auto Confirm User**. Then sign in on `/login`. You can also turn off **Allow new users to sign up** (Authentication → Sign In / Providers) so accounts can only be created here.
