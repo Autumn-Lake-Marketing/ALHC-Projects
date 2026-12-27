@@ -5,7 +5,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-process.env.NEXT_PUBLIC_APP_URL = "https://alhc-projects.vercel.app";
+process.env.NEXT_PUBLIC_APP_URL = "https://projects.autumnlakemarketing.com";
 process.env.RESEND_WEBHOOK_SECRET ??= "preview-only";
 
 const { renderEmail, renderDesignSample } = await import("@/lib/email");
@@ -169,7 +169,7 @@ add(
   "Due tomorrow",
   renderEmail(row({ template: "due_tomorrow", to_profile_id: "00000000-0000-4000-8000-0000000000b1", payload: { task_title: "Spring flyer", project_name: "Creative Requests", due_on: "2026-11-12" } }), {
     design: undefined,
-    taskHref: `https://alhc-projects.vercel.app${projectPath}`,
+    taskHref: `https://projects.autumnlakemarketing.com${projectPath}`,
   }),
 );
 add(
@@ -178,7 +178,7 @@ add(
   "Automation “Send email” to a teammate",
   renderEmail(
     row({ to_profile_id: "00000000-0000-4000-8000-0000000000b1", payload: { task_title: "Spring flyer", message: "Spring flyer moved to Review. Please take a look today." } }),
-    { taskHref: `https://alhc-projects.vercel.app${projectPath}` },
+    { taskHref: `https://projects.autumnlakemarketing.com${projectPath}` },
   ),
 );
 
@@ -272,7 +272,7 @@ add(
 
 // --- External review ---------------------------------------------------------------------------------
 const review = {
-  origin: "https://alhc-projects.vercel.app",
+  origin: "https://projects.autumnlakemarketing.com",
   token: `alhc_rev_${"ab".repeat(32)}`,
   round: 2,
   recipientName: "Jordan Lee",

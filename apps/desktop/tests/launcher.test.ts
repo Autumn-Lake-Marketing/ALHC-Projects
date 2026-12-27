@@ -12,7 +12,7 @@ import {
   unreachableText,
 } from "../src/launcher";
 
-const APP = "https://alhc-projects.vercel.app";
+const APP = "https://projects.autumnlakemarketing.com";
 const T = "7a1c2d3e-4f50-4a61-8b72-9c8d7e6f5a4b";
 
 test("the shell's info is read only when it names an app origin", () => {
@@ -31,7 +31,7 @@ test("app origins: https, or http on this computer, and nothing after the host",
   assert.equal(appOriginOf(APP), APP);
   assert.equal(appOriginOf("http://localhost:3000"), "http://localhost:3000");
   assert.equal(appOriginOf("http://127.0.0.1:3000/"), "http://127.0.0.1:3000");
-  for (const value of ["http://alhc-projects.vercel.app", `${APP}/login`, `${APP}?x=1`, "javascript:alert(1)", "tauri://localhost", "", "not a url"]) {
+  for (const value of ["http://projects.autumnlakemarketing.com", `${APP}/login`, `${APP}?x=1`, "javascript:alert(1)", "tauri://localhost", "", "not a url"]) {
     assert.equal(appOriginOf(value), null, value);
   }
 });
