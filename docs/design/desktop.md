@@ -1,7 +1,7 @@
 # Desktop app (big move 3)
 
 Status: built (Nov 5, 2026). ALHC Projects for Mac and Windows, online-only: no offline mode, no local
-database, no sync. It talks to the same hosted backend as the web app (https://alhc-projects.vercel.app
+database, no sync. It talks to the same hosted backend as the web app (https://projects.autumnlakemarketing.com
 and its Supabase project). The phone app comes later and isn't part of this.
 
 Code: `apps/desktop` (`@alhc/desktop`, Tauri v2) and `packages/core/src/desktop-links.ts`. How to run it:
@@ -12,7 +12,7 @@ Code: `apps/desktop` (`@alhc/desktop`, Tauri v2) and `packages/core/src/desktop-
 
 There were two ways to build it:
 
-- **(a) A shell around the hosted app.** A Tauri window loads https://alhc-projects.vercel.app; the shell
+- **(a) A shell around the hosted app.** A Tauri window loads https://projects.autumnlakemarketing.com; the shell
   adds what a desktop app needs (its own window and icon, `alhc://` links, downloads, menus) and nothing
   else.
 - **(b) A local UI.** A UI bundled in `apps/desktop`, on `@alhc/core`, calling Supabase directly.
@@ -64,7 +64,7 @@ target=_blank ─────► an app page or a stored file: another app windo
 - **The shell** (`src-tauri/src`): `lib.rs` (plugins, the main window, events), `shell.rs` (windows,
   downloads, Reload, deep links), `policy.rs` (where a webview may go; unit-tested), `menu.rs` (macOS menus),
   `page.js` (the script every page gets).
-- **The app's address** is compiled in: `https://alhc-projects.vercel.app`, or `ALHC_APP_URL` at build time
+- **The app's address** is compiled in: `https://projects.autumnlakemarketing.com`, or `ALHC_APP_URL` at build time
   (`http://localhost:3000` to work on the web app, or a custom domain later). So is its Supabase project's
   (`https://xsgmawawwstbrbukgsax.supabase.co`, or `ALHC_SUPABASE_URL`: the web app's
   `NEXT_PUBLIC_SUPABASE_URL`), for the signed file URLs below. It must be the same host as
@@ -94,7 +94,7 @@ target=_blank ─────► an app page or a stored file: another app windo
 - **Google sign-in (later; not built).** Google refuses OAuth inside embedded webviews
   (`disallowed_useragent`), so it has to run in the system browser and come back through a deep link:
   1. In the desktop app the Google button starts the flow with `signInWithOAuth({ provider: "google",
-     options: { redirectTo: "https://alhc-projects.vercel.app/auth/desktop", skipBrowserRedirect: true } })`.
+     options: { redirectTo: "https://projects.autumnlakemarketing.com/auth/desktop", skipBrowserRedirect: true } })`.
      That writes the PKCE verifier into the desktop webview's cookies and returns Google's URL without
      leaving the page; the shell opens that URL in the browser (an allowed external link).
   2. Google → Supabase → `/auth/desktop?code=…` opens in the browser: a small public page that
@@ -207,7 +207,7 @@ Skipped on purpose, because neither is cheap without changing the web app:
 
 The path when it's wanted: move `useUnreadCount` into the always-mounted shell of the web app; when
 `window.__ALHC_DESKTOP__` is set, report the count and new items through `tauri-plugin-notification` and
-the window's badge API, with a capability limited to `remote.urls: ["https://alhc-projects.vercel.app/*"]`
+the window's badge API, with a capability limited to `remote.urls: ["https://projects.autumnlakemarketing.com/*"]`
 and those two permissions only; show a notification only while the window isn't focused. On macOS the
 window then has to keep running while hidden (it does: close hides it).
 

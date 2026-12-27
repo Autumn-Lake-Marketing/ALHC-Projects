@@ -12,7 +12,7 @@
 
 // Autumn Lake brand (Nov 9 notes, 181). The layout draws the logo, the maroon bar, the page, and the
 // card; the accent is link and header text, and the button is the orange call to action.
-export const BRAND_SITE_FALLBACK = "https://alhc-projects.vercel.app";
+export const BRAND_SITE_FALLBACK = "https://brand.autumnlakemarketing.com";
 export const BRAND_LOGO_PATH = "/brand/logo-horizontal.png";
 export const BRAND_LOGO_ALT = "Autumn Lake Healthcare";
 export const BRAND_LOGO_WIDTH = 170;
@@ -26,7 +26,7 @@ export const BRAND_BORDER = "#e2e8f0";
 export const BRAND_HIGHLIGHT = "#fff2e6";
 
 // The public site the logo is served from: NEXT_PUBLIC_APP_URL, else the Vercel production domain,
-// else the hosted app. Email clients need an absolute URL.
+// else the Autumn Lake brand site. Email clients need an absolute URL.
 export function publicSiteUrl(): string {
   const configured = process.env.NEXT_PUBLIC_APP_URL?.trim().replace(/\/+$/, "");
   if (configured) return configured;
@@ -36,7 +36,10 @@ export function publicSiteUrl(): string {
 }
 
 export function brandLogoUrl(): string {
-  return `${publicSiteUrl()}${BRAND_LOGO_PATH}`;
+  const site = publicSiteUrl();
+  // The brand site serves its horizontal logo under a different path.
+  if (site === BRAND_SITE_FALLBACK) return site + "/brand/display/alhc-logo-horizontal-display.png";
+  return site + BRAND_LOGO_PATH;
 }
 
 export const EMAIL_DESIGN_KINDS = ["internal", "requester"] as const;

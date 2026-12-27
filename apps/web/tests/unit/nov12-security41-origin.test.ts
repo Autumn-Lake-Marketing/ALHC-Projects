@@ -88,3 +88,31 @@ test("sign-up and password reset read the verified origin, never the Host header
   assert.match(origin, /authEmailOrigin\(\(await headers\(\)\)\.get\("origin"\), process\.env\)/);
   assert.doesNotMatch(origin, /return `\$\{proto\}:\/\/\$\{host\}`/);
 });
+
+test("custom domain: production trusts the new and previous hosts exactly, and nothing else", () => {
+  const env = {
+    ...PRODUCTION,
+    VERCEL_PROJECT_PRODUCTION_URL: "projects.autumnlakemarketing.com",
+    NEXT_PUBLIC_APP_URL: "https://projects.autumnlakemarketing.com",
+  };
+  assert.equal(PRODUCTION_APP_ORIGIN, "https://projects.autumnlakemarketing.com");
+  for (const host of ["projects.autumnlakemarketing.com", "alhc-projects.vercel.app"]) {
+    assert.equal(authEmailOrigin("https://" + host, env), "https://" + host);
+    const unconfigured = { ...env, NEXT_PUBLIC_APP_URL: undefined, VERCEL_PROJECT_PRODUCTION_URL: undefined };
+    assert.equal(authEmailOrigin("https://" + host, unconfigured), "https://" + host);
+    assert.equal(requestLinkOrigin(host, "https", unconfigured), "https://" + host);
+  }
+  for (const forged of [
+    "https://evil.example",
+    "http://projects.autumnlakemarketing.com",
+    "https://projects.autumnlakemarketing.com.evil.example",
+    "https://other.autumnlakemarketing.com",
+    "https://brand.autumnlakemarketing.com",
+    "https://projects.autumnlakemarketing.com:8443",
+  ]) {
+    assert.equal(verifiedOrigin(forged, env), null, forged);
+    assert.equal(authEmailOrigin(forged, env), PRODUCTION_APP_ORIGIN, forged);
+  }
+  assert.equal(requestLinkOrigin("alhc-projects.vercel.app", "https", env), PRODUCTION_APP_ORIGIN);
+  assert.equal(verifiedOrigin("https://projects.autumnlakemarketing.com", PREVIEW), null);
+});

@@ -71,7 +71,7 @@ export async function drainSlackDms(options: { max?: number } = {}): Promise<Sla
       stop = slackDmTokenReadStop(error);
     }
   }
-  const origin = backgroundOrigin() ?? "https://alhc-projects.vercel.app";
+  const origin = backgroundOrigin() ?? "https://projects.autumnlakemarketing.com";
 
   for (const row of rows) {
     if (!row.slackUserId) {
