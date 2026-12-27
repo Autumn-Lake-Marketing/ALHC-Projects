@@ -11,6 +11,9 @@ use url::Url;
 /// while developing the web app); it must be https, or http on this computer.
 pub const DEFAULT_APP_URL: &str = "https://projects.autumnlakemarketing.com";
 
+/// The previous production address, which still serves the same app.
+pub const LEGACY_APP_URL: &str = "https://alhc-projects.vercel.app";
+
 /// The app's Supabase project (the web app's `NEXT_PUBLIC_SUPABASE_URL`): `/attachments/<id>` and the
 /// review routes redirect to short-lived signed file URLs there. `ALHC_SUPABASE_URL` overrides it.
 pub const DEFAULT_SUPABASE_URL: &str = "https://xsgmawawwstbrbukgsax.supabase.co";
@@ -61,6 +64,7 @@ pub enum NewWindow {
 #[derive(Debug, Clone)]
 pub struct Policy {
     app: Url,
+    legacy_app: Option<Url>,
     storage: Url,
     launchers: Vec<Url>,
 }
@@ -109,8 +113,16 @@ impl Policy {
     /// host). `launchers`: where the launcher page is served (the app's own protocol, or the Vite dev
     /// server under `tauri dev`).
     pub fn new(app_url: &str, supabase_url: &str, launchers: &[Url]) -> Result<Self, String> {
+        let app = origin_url("ALHC_APP_URL", app_url)?;
+        let default_app = Url::parse(DEFAULT_APP_URL).expect("valid default app URL");
+        let legacy_app = if same_site(&app, &default_app) {
+            Some(Url::parse(LEGACY_APP_URL).expect("valid legacy app URL"))
+        } else {
+            None
+        };
         Ok(Self {
-            app: origin_url("ALHC_APP_URL", app_url)?,
+            app,
+            legacy_app,
             storage: origin_url("ALHC_SUPABASE_URL", supabase_url)?,
             launchers: launchers.to_vec(),
         })
@@ -129,6 +141,10 @@ impl Policy {
 
     pub fn is_app(&self, url: &Url) -> bool {
         same_site(url, &self.app)
+            || self
+                .legacy_app
+                .as_ref()
+                .is_some_and(|legacy| same_site(url, legacy))
     }
 
     pub fn is_launcher(&self, url: &Url) -> bool {
@@ -296,7 +312,10 @@ mod tests {
             assert!(Policy::new(bad, sb, &[]).is_err(), "{bad}");
             assert!(Policy::new(DEFAULT_APP_URL, bad, &[]).is_err(), "{bad}");
         }
-        assert_eq!(policy().app_origin(), "https://projects.autumnlakemarketing.com");
+        assert_eq!(
+            policy().app_origin(),
+            "https://projects.autumnlakemarketing.com"
+        );
     }
 
     #[test]
@@ -362,6 +381,30 @@ mod tests {
                 "{u}"
             );
         }
+    }
+
+    #[test]
+    fn previous_production_host_still_opens_in_the_default_app() {
+        let p = policy();
+        let old = url("https://alhc-projects.vercel.app/projects/x");
+        assert_eq!(p.navigation(&old, WindowKind::Main), Navigation::Allow);
+        assert_eq!(p.new_window(&old), NewWindow::InApp);
+        assert_eq!(
+            p.navigation(
+                &url("https://alhc-projects.vercel.app/forgot-password"),
+                WindowKind::Main
+            ),
+            Navigation::OpenExternally
+        );
+        for bad in [
+            "http://alhc-projects.vercel.app/",
+            "https://alhc-projects.vercel.app.evil.example/",
+            "https://alhc-projects.vercel.app:8443/",
+        ] {
+            assert!(!p.is_app(&url(bad)), "{bad}");
+        }
+        let local = Policy::new("http://localhost:3000", DEFAULT_SUPABASE_URL, &[]).unwrap();
+        assert!(!local.is_app(&old));
     }
 
     #[test]
@@ -505,6 +548,8 @@ mod tests {
     fn deep_links() {
         assert!(is_deep_link(&url("alhc://projects/x")));
         assert!(is_deep_link(&url("ALHC://projects/x")));
-        assert!(!is_deep_link(&url("https://projects.autumnlakemarketing.com/")));
+        assert!(!is_deep_link(&url(
+            "https://projects.autumnlakemarketing.com/"
+        )));
     }
 }

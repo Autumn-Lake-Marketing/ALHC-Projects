@@ -134,6 +134,11 @@ impl Shell {
         let policy = Policy::new(app_url, supabase_url, std::slice::from_ref(&launcher))?;
         let info = serde_json::json!({
             "appOrigin": policy.app_origin(),
+            "legacyAppOrigin": if policy.app_origin() == policy::DEFAULT_APP_URL {
+                Some(policy::LEGACY_APP_URL)
+            } else {
+                None
+            },
             "platform": std::env::consts::OS,
             "version": app.package_info().version.to_string(),
         });
