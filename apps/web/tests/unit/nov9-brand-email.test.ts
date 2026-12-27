@@ -151,7 +151,7 @@ test("requester emails and a teammate approval email share the brand", () => {
 
 test("the logo falls back to the brand site, and a set workspace sender name wins", () => {
   withSite(undefined, () => {
-    assert.equal(publicSiteUrl(), "https://projects.autumnlakemarketing.com");
+    assert.equal(publicSiteUrl(), "https://brand.autumnlakemarketing.com");
     assert.equal(brandLogoUrl(), "https://brand.autumnlakemarketing.com/brand/display/alhc-logo-horizontal-display.png");
     const email = renderEmail(row({ template: "form_confirmation", payload: { form_title: "Brief", task_title: "Logo" } }));
     assert.ok(email.html.includes('src="https://brand.autumnlakemarketing.com/brand/display/alhc-logo-horizontal-display.png"'));
