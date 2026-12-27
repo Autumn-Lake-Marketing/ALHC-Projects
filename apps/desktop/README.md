@@ -1,6 +1,6 @@
 # ALHC Projects for Mac and Windows (`@alhc/desktop`)
 
-A Tauri v2 shell around the hosted web app (https://alhc-projects.vercel.app). Online-only. Why it's built
+A Tauri v2 shell around the hosted web app (https://projects.autumnlakemarketing.com). Online-only. Why it's built
 this way, and how links, downloads, sign-in, and security work: [docs/design/desktop.md](../../docs/design/desktop.md).
 Signing and shipping: [docs/desktop-release.md](../../docs/desktop-release.md).
 

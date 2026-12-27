@@ -8,7 +8,9 @@
 export type OriginEnv = Record<string, string | undefined>;
 
 // The production site (Vercel's production domain of this project).
-export const PRODUCTION_APP_ORIGIN = "https://alhc-projects.vercel.app";
+export const PRODUCTION_APP_ORIGIN = "https://projects.autumnlakemarketing.com";
+// The previous production address keeps working while both are served.
+export const LEGACY_PRODUCTION_APP_ORIGIN = "https://alhc-projects.vercel.app";
 export const LOCAL_APP_ORIGIN = "http://localhost:3000";
 
 // "https://host[:port]" (or "host[:port]" with a default scheme) → its origin; null for anything else.
@@ -32,6 +34,8 @@ export function trustedOrigins(env: OriginEnv): Set<string> {
     originOf(env.VERCEL_URL),
     originOf(env.VERCEL_BRANCH_URL),
     originOf(env.VERCEL_PROJECT_PRODUCTION_URL),
+    // Vercel names only one production domain, so keep both exact addresses trusted in production.
+    ...(env.VERCEL_ENV === "production" ? [PRODUCTION_APP_ORIGIN, LEGACY_PRODUCTION_APP_ORIGIN] : []),
   ];
   return new Set(values.filter((v): v is string => v !== null));
 }

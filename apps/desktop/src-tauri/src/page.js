@@ -4,7 +4,7 @@
 (() => {
   const info = Object.freeze(__ALHC_DESKTOP_INFO__);
   Object.defineProperty(window, "__ALHC_DESKTOP__", { value: info });
-  if (location.origin !== info.appOrigin) return;
+  if (location.origin !== info.appOrigin && location.origin !== info.legacyAppOrigin) return;
 
   // Link clicks, before the page's own handlers (the capture phase: Next.js would take the click first).
   // 1. A file (/attachments/<id>, /review-files/<id>; not a preview) is a download, never a page: WKWebView

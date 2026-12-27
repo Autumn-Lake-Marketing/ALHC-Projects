@@ -1,6 +1,6 @@
 # ALHC-Projects roadmap (everything not built yet)
 
-Updated: 2026-10-14 (real-1 merged as `9e416ca`, real-2 as `8f72b44`, real-3 as `e03b2a4`, real-4 as `1d8dada`, all with their migrations applied; the comments and reply-by-email redesign is a PR, its migration and tail not applied yet). App: https://alhc-projects.vercel.app · repo AutumnAvi/ALHC-Projects (main after PR #36 + `6dedf9f`).
+Updated: 2026-10-14 (real-1 merged as `9e416ca`, real-2 as `8f72b44`, real-3 as `e03b2a4`, real-4 as `1d8dada`, all with their migrations applied; the comments and reply-by-email redesign is a PR, its migration and tail not applied yet). App: https://projects.autumnlakemarketing.com · repo AutumnAvi/ALHC-Projects (main after PR #36 + `6dedf9f`).
 Sources: SHIP-STATUS.md, END-OF-BUILD-CHECKLIST.md, ai-actions-proposal.md, AGENTS.md "Follow-ups" + "Phases" on main, research/asana-feature-map-v1-2026-10-05.md, plus general Asana knowledge (marked "Asana").
 
 **Size:** S = a small paste or part of a phase · M = about one Claude phase · L = several phases or outside setup.
